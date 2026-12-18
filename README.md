@@ -47,7 +47,11 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
 5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
    results, they open instead; use **Scan again** on the results page to rescan. Arrow keys only move the
    selection. Starting a scan cancels a still-running Copilot summary of the previous scan.
-   The results page shows progress with discovered folders, files, logical bytes and skips.
+   The results page shows progress with discovered folders, files, logical bytes and skips. Next to the elapsed
+   time, the current speed (for example `130k folders/second`) is updated every second and rounded to two
+   significant digits. Standard mode counts folders as it discovers them; Fast NTFS MFT counts folder records as
+   it reads them, and shows no speed while it then resolves folder paths. Hovering over the progress details shows
+   what the speed counts.
    **Cancel scan** discards partial results without changing any files. Use the **This PC** breadcrumb to
    return to the drives.
 6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
