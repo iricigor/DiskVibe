@@ -93,6 +93,7 @@ public sealed class NativeUiTests
                     Assert.False(snapshot.Volume.IsLowSpace);
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
+                    VerifyDriveIcons(main);
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -366,6 +367,66 @@ public sealed class NativeUiTests
         Assert.DoesNotContain(elements, element => element is Hyperlink or InlineUIContainer or BlockUIContainer or Image);
         var nested = MarkdownView.CreateDocument(string.Concat(Enumerable.Repeat("> ", 130)) + "deep");
         Assert.EndsWith("deep", new TextRange(nested.ContentStart, nested.ContentEnd).Text.TrimEnd());
+    }
+
+    /// <summary>Each storage type has its own artwork; the Windows and Dev Drive marks are badges that leave it visible.</summary>
+    private static void VerifyDriveIcons(MainWindow main)
+    {
+        VolumeInfo hdd = new(@"H:\", "Data", "NTFS", 1000, 500) { Media = DriveMedia.Hdd },
+            ssd = new(@"I:\", "", "NTFS", 1000, 500) { Media = DriveMedia.Ssd, IsSystem = true },
+            vhd = new(@"J:\", "Dev", "ReFS", 1000, 500) { Media = DriveMedia.Virtual, IsDevDrive = true },
+            unknown = new(@"K:\", "", "NTFS", 1000, 500);
+        VolumeInfo[] drives = [hdd, ssd, vhd, unknown];
+        foreach (var drive in drives) main.Drives.Add(drive);
+        // The window is not shown yet (so collapsed): attach its pending bindings, then lay out its content directly.
+        PumpMessages();
+        var content = (UIElement)main.Content;
+        content.Measure(new Size(1400, 960));
+        content.Arrange(new Rect(0, 0, 1400, 960));
+        var cards = VisualDescendants((ListBox)main.FindName("DrivePicker")).OfType<ListBoxItem>().ToDictionary(card => card.DataContext);
+        var icons = drives.ToDictionary(drive => drive, drive =>
+        {
+            var parts = VisualDescendants(cards[drive]).ToArray();
+            var controls = parts.OfType<ContentControl>().ToArray();
+            return (Media: controls.Single(c => c.Style == main.FindResource("DriveMediaStyle")).ContentTemplate,
+                Badge: controls.Single(c => c.Style == main.FindResource("DriveBadgeStyle")),
+                ToolTip: parts.OfType<Viewbox>().Single().ToolTip);
+        });
+        object Resource(string key) => main.FindResource(key);
+
+        Assert.Same(Resource("DriveIcon.Hdd"), icons[hdd].Media);
+        Assert.Same(Resource("DriveIcon.Ssd"), icons[ssd].Media);
+        Assert.Same(Resource("DriveIcon.Virtual"), icons[vhd].Media);
+        // Undetected storage gets the neutral artwork rather than the hard disk or SSD icon.
+        Assert.Same(Resource("DriveIcon.Drive"), icons[unknown].Media);
+        Assert.Equal(4, icons.Values.Select(icon => icon.Media).Distinct().Count());
+        Assert.Equal(Visibility.Visible, icons[ssd].Badge.Visibility);
+        Assert.Same(Resource("DriveBadge.Windows"), icons[ssd].Badge.ContentTemplate);
+        Assert.Equal(Visibility.Visible, icons[vhd].Badge.Visibility);
+        Assert.Same(Resource("DriveBadge.Dev"), icons[vhd].Badge.ContentTemplate);
+        Assert.Equal(Visibility.Collapsed, icons[hdd].Badge.Visibility);
+        Assert.Equal(Visibility.Collapsed, icons[unknown].Badge.Visibility);
+        Assert.Equal("Hard disk", icons[hdd].ToolTip);
+        Assert.Equal("SSD, Windows drive", icons[ssd].ToolTip);
+        Assert.Equal("Virtual disk, Dev Drive", icons[vhd].ToolTip);
+        Assert.Equal("Local disk, storage type not detected", icons[unknown].ToolTip);
+        // The badge backdrop follows the card color, so the mark stays legible in both themes.
+        var backdrop = VisualDescendants(icons[ssd].Badge).OfType<Border>().Single();
+        main.IsLightTheme = true;
+        Assert.Equal("#FFFFFFFF", backdrop.Background.ToString());
+        main.IsLightTheme = false;
+        Assert.Equal("#FF161D28", backdrop.Background.ToString());
+        foreach (var drive in drives) main.Drives.Remove(drive);
+    }
+
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var nested in VisualDescendants(child)) yield return nested;
+        }
     }
 
     private static void VerifyCaptionButtons(MainWindow main)
