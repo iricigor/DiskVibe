@@ -1,0 +1,170 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using DiskVibe.Core;
+
+namespace DiskVibe;
+
+public sealed record MapTile(string Name, long Bytes, Brush Color, FolderEntry? Folder)
+{
+    /// <summary>Second-level tiles drawn inside this tile. Their bytes partition this tile's bytes.</summary>
+    public IReadOnlyList<MapTile> Children { get; init; } = [];
+}
+
+/// <summary>Two-level treemap: immediate folders as framed groups, each containing its largest subfolders.</summary>
+public sealed class SpaceMap : FrameworkElement
+{
+    public static readonly string[] Colors = ["#78B8A0", "#8E9DDF", "#D5B06D", "#A68AC9", "#6BAABB", "#C5878E", "#9CAD73", "#7594B8"];
+    private const double HeaderHeight = 22;
+    private static readonly Brush TileText = Frozen(new SolidColorBrush(Color.FromRgb(18, 30, 34)));
+    private IReadOnlyList<MapTile> _tiles = [];
+    private readonly List<HitTarget> _hitTargets = [];
+    private readonly DrawingVisual _overlay = new();
+    private HitTarget? _hovered;
+    public event Action<FolderEntry>? FolderClicked;
+
+    private sealed record HitTarget(Rect Bounds, MapTile Tile, FolderEntry? Folder, string Label);
+
+    public static readonly DependencyProperty LabelBrushProperty = DependencyProperty.Register(nameof(LabelBrush), typeof(Brush),
+        typeof(SpaceMap), new FrameworkPropertyMetadata(Brushes.White, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Text color for group headers, which sit on translucent frames over the themed background.</summary>
+    public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
+
+    internal IReadOnlyList<MapTile> Tiles => _tiles;
+
+    public SpaceMap()
+    {
+        AddVisualChild(_overlay);
+        MouseLeftButtonUp += (_, e) =>
+        {
+            if (FolderAt(e.GetPosition(this)) is { } folder) FolderClicked?.Invoke(folder);
+        };
+        MouseMove += (_, e) => SetHover(TargetAt(e.GetPosition(this)));
+        MouseLeave += (_, _) => SetHover(null);
+    }
+
+    protected override int VisualChildrenCount => 1;
+    protected override Visual GetVisualChild(int index) => index == 0 ? _overlay : throw new ArgumentOutOfRangeException(nameof(index));
+
+    public void SetTiles(IReadOnlyList<MapTile> tiles)
+    {
+        _tiles = tiles.Where(t => t.Bytes > 0).ToArray();
+        InvalidateVisual();
+    }
+
+    /// <summary>Returns the folder a click at this point opens: the subfolder under the pointer, otherwise its group's folder.</summary>
+    internal FolderEntry? FolderAt(Point point) => TargetAt(point)?.Folder;
+
+    private HitTarget? TargetAt(Point point)
+    {
+        for (int i = _hitTargets.Count - 1; i >= 0; i--)
+            if (_hitTargets[i].Bounds.Contains(point)) return _hitTargets[i];
+        return null;
+    }
+
+    private void SetHover(HitTarget? target)
+    {
+        if (ReferenceEquals(target, _hovered)) return;
+        _hovered = target;
+        Cursor = target?.Folder is null ? Cursors.Arrow : Cursors.Hand;
+        ToolTip = target is null ? null
+            : $"{target.Label}\n{ByteSize.Format(target.Tile.Bytes)} (logical bytes)" + (target.Folder is null ? "" : "\nClick to open");
+        using var dc = _overlay.RenderOpen();
+        if (target is not null)
+        {
+            var bounds = target.Bounds;
+            bounds.Inflate(-1, -1);
+            if (bounds.Width > 0 && bounds.Height > 0) dc.DrawRoundedRectangle(null, new Pen(LabelBrush, 2), bounds, 5, 5);
+        }
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        _hitTargets.Clear();
+        _hovered = null;
+        using (_overlay.RenderOpen()) { }
+        if (ActualWidth < 1 || ActualHeight < 1 || _tiles.Count == 0) return;
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        foreach (var (tile, cell) in Layout(_tiles, new Rect(0, 0, ActualWidth, ActualHeight)))
+        {
+            var rect = Deflate(cell, 2);
+            if (rect.Width < 1 || rect.Height < 1) continue;
+            string label = tile.Folder?.Path ?? tile.Name;
+            var children = tile.Children.Where(c => c.Bytes > 0).ToArray();
+            if (children.Length == 0 || rect.Width < 72 || rect.Height < 60)
+            {
+                DrawTile(dc, tile, rect, 6, tile.Folder, label, 13, dpi);
+                continue;
+            }
+            var color = tile.Color is SolidColorBrush solid ? solid.Color : System.Windows.Media.Colors.SlateGray;
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(105, color.R, color.G, color.B)), null, rect, 6, 6);
+            _hitTargets.Add(new(rect, tile, tile.Folder, label));
+            var header = Text($"{tile.Name}  {ByteSize.Format(tile.Bytes)}", 12, LabelBrush, rect.Width - 16, dpi);
+            header.SetFontWeight(FontWeights.SemiBold, 0, tile.Name.Length);
+            dc.PushClip(new RectangleGeometry(rect));
+            dc.DrawText(header, new Point(rect.X + 8, rect.Y + (HeaderHeight - header.Height) / 2 + 1));
+            dc.Pop();
+            var inner = new Rect(rect.X + 3, rect.Y + HeaderHeight, rect.Width - 6, rect.Height - HeaderHeight - 3);
+            foreach (var (child, childCell) in Layout(children, inner))
+                DrawTile(dc, child, Deflate(childCell, 1), 3, child.Folder ?? tile.Folder,
+                    child.Folder?.Path ?? $"{child.Name} in {tile.Name}", 11.5, dpi);
+        }
+    }
+
+    private void DrawTile(DrawingContext dc, MapTile tile, Rect rect, double radius, FolderEntry? target, string label, double fontSize, double dpi)
+    {
+        if (rect.Width < 1 || rect.Height < 1) return;
+        dc.DrawRoundedRectangle(tile.Color, null, rect, radius, radius);
+        _hitTargets.Add(new(rect, tile, target, label));
+        if (rect.Width < 44 || rect.Height < 22) return;
+        dc.PushClip(new RectangleGeometry(rect));
+        var name = Text(tile.Name, fontSize, TileText, rect.Width - 14, dpi);
+        name.SetFontWeight(FontWeights.SemiBold);
+        dc.DrawText(name, new Point(rect.X + 7, rect.Y + 5));
+        if (rect.Height >= fontSize * 3.3)
+            dc.DrawText(Text(ByteSize.Format(tile.Bytes), fontSize - 1, TileText, rect.Width - 14, dpi), new Point(rect.X + 7, rect.Y + 7 + name.Height));
+        dc.Pop();
+    }
+
+    /// <summary>Balanced binary split: halves the list by bytes and divides the longer side, keeping tiles near square.</summary>
+    private static List<(MapTile Tile, Rect Cell)> Layout(IReadOnlyList<MapTile> tiles, Rect bounds)
+    {
+        var result = new List<(MapTile, Rect)>(tiles.Count);
+        Split(tiles, 0, tiles.Count, bounds, result);
+        return result;
+    }
+
+    private static void Split(IReadOnlyList<MapTile> tiles, int start, int count, Rect bounds, List<(MapTile, Rect)> result)
+    {
+        if (count == 0 || bounds.Width <= 0 || bounds.Height <= 0) return;
+        if (count == 1) { result.Add((tiles[start], bounds)); return; }
+        double total = 0, sum = 0;
+        for (int i = start; i < start + count; i++) total += tiles[i].Bytes;
+        int split = 0;
+        while (split < count - 1 && sum < total / 2) sum += tiles[start + split++].Bytes;
+        double ratio = total > 0 ? sum / total : 0.5;
+        bool horizontal = bounds.Width >= bounds.Height;
+        var first = horizontal ? new Rect(bounds.X, bounds.Y, bounds.Width * ratio, bounds.Height)
+            : new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height * ratio);
+        var second = horizontal ? new Rect(first.Right, bounds.Y, bounds.Width - first.Width, bounds.Height)
+            : new Rect(bounds.X, first.Bottom, bounds.Width, bounds.Height - first.Height);
+        Split(tiles, start, split, first, result);
+        Split(tiles, start + split, count - split, second, result);
+    }
+
+    private static Rect Deflate(Rect rect, double amount)
+        => new(rect.X + amount, rect.Y + amount, Math.Max(0, rect.Width - 2 * amount), Math.Max(0, rect.Height - 2 * amount));
+
+    private static FormattedText Text(string text, double size, Brush brush, double maxWidth, double dpi)
+        => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface("Segoe UI"), size, brush, dpi)
+        { MaxTextWidth = Math.Max(1, maxWidth), MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+
+    private static Brush Frozen(Brush brush)
+    {
+        brush.Freeze();
+        return brush;
+    }
+}

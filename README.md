@@ -1,1 +1,185 @@
 # DiskVibe
+
+A native, read-only Windows disk space analyzer built with WPF and .NET 10.
+Scan and explore locally, then optionally ask GitHub Copilot for reviewable cleanup guidance.
+
+## Run
+
+Download a published Windows x64 build, extract the **entire folder**, and double-click
+`DiskVibe.exe`. No terminal or app account is needed for disk browsing.
+
+For development, install the .NET 10 SDK on Windows:
+
+```powershell
+dotnet build DiskVibe.sln
+dotnet run --project .\src\DiskVibe\DiskVibe.csproj
+```
+
+To produce a self-contained folder that runs without a separately installed .NET runtime:
+
+```powershell
+dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\DiskVibe
+```
+
+The pinned Copilot SDK downloads its matching runtime during restore/build and verifies
+the release archive checksums. Network access is needed for this first build.
+Keep the published runtime files alongside the executable; this is not a single-file app.
+
+## Using the app
+
+1. DiskVibe opens on **This PC • Storage & Drives**: ready drives appear as cards grouped by file
+   system, with total free space across drives at the top. Each card shows the drive's free space,
+   a used-space bar labelled with the free percentage, file system and drive type. The Windows drive
+   carries a Windows logo; drives with less than 15% free turn amber with a warning badge.
+   **Properties** opens the drive's Windows properties. Use the top-right sun/moon switch for light/dark mode.
+2. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is enabled by default when
+   running as administrator on an NTFS drive. Otherwise continue with Standard mode or use
+   **Permissions…** to explicitly request a restart through Windows' administrator prompt.
+   A restart discards current in-memory results.
+3. Select **Scan** (or double-click a card / press Enter). The results page shows progress with discovered
+   folders, files, logical bytes and skips. **Cancel scan** discards partial results without changing any files.
+   Use the **This PC** breadcrumb to return to the drives; **View results** reopens the latest scan
+   of the selected drive without rescanning.
+4. The two-level space map shows each folder as a labelled frame containing its largest subfolders
+   (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
+   frame's header to open that folder. Double-click a table row to drill down. The table supports numeric
+   column sorting and name filtering. Enter opens a selected row; Backspace goes up.
+   **Up** and **Root** navigate without rescanning. The map always represents the full
+   current folder, independently of the table's name filter.
+5. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. The volume bar beside
+   the scan status shows volume-reported used, free and total space.
+6. After a successful scan, Copilot automatically summarizes the top 100 folders and their sizes.
+   Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
+   before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
+   turning the option off while the summary is being prepared sends nothing.
+   **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
+   Only one summary runs at a time. Summaries use native formatted headings, paragraphs and lists in a
+   resizable reading pane.
+
+### Scan methods and accounting
+
+- **Standard enumeration:** two background directory workers.
+- **Fast NTFS MFT:** opens a local NTFS volume read-only, obtains its geometry with
+  `FSCTL_GET_NTFS_VOLUME_DATA`, bootstraps the `$MFT` unnamed data stream, then reads raw
+  records in 4 MiB batches instead of traversing directories. It does not depend on, create,
+  or modify a USN journal. Fragmented extents, signed mapping-pair offsets, resident or
+  nonresident attribute lists, and resolvable `$MFT` extension records are supported.
+- Fast mode requires administrator access and a whole, drive-letter-mounted NTFS volume.
+  Raw metadata access can reveal protected folder names and file sizes that ordinary
+  directory permissions would hide. The UI explains this before an elevated restart.
+  ReFS, FAT/exFAT, UNC/network shares, and folder-only scans use Standard enumeration.
+- MFT failures are reported explicitly. There is **no silent fallback** to directory enumeration.
+  Choose Standard mode to retry with ordinary permissions. Unsupported segmented bootstrap
+  attribute lists, unmappable extensions, invalid geometry and inaccessible volumes fail closed.
+- Raw reads avoid per-directory and per-file metadata system calls, but completion time
+  still depends on MFT size, fragmentation and storage speed; no fixed time is promised.
+- Recursive size includes descendants. Direct size includes only files immediately inside a folder.
+  The map partitions immediate children plus direct-file bytes, so nested folders are not added twice.
+  At most 119 individual folder tiles are drawn; remaining folders are aggregated into an
+  **Other folders** tile and remain individually accessible in the table.
+- File lengths are **logical**, not physical allocations. Sparse/compressed files, hard links,
+  filesystem metadata, protected areas and changing files explain differences from volume usage.
+  Standard mode may count hard-linked files at each pathname. Fast mode counts each current
+  file ID once, at its lexicographically first reachable long path (case-insensitive comparison);
+  DOS short-name aliases are ignored. Other long-name aliases are counted separately as
+  excluded hard-link aliases, including those beneath skipped subtrees.
+  Fast mode measures the unnamed `$DATA` stream only: alternate streams and NTFS internal
+  records 0-15 (except root record 5) and their directory descendants are excluded.
+  Extension records contribute data sizes and file names (moved there when a base record fills up,
+  e.g. by many hard links) only to their exact current base identity, including
+  its NTFS sequence number. Scans are not point-in-time snapshots.
+- All filesystem reparse entries (including symbolic links, junctions and cloud placeholders)
+  are skipped. They are not traversed or intentionally hydrated. Counts are shown separately
+  from access errors; up to 200 error details are retained.
+- Raw MFT records can physically contain small resident-file bytes. These are never
+  interpreted as content, retained in the scan results, or shared with Copilot; record buffers
+  are transient. No user file is opened for reading or sizing by fast mode.
+- Sector update-sequence fixups and attribute bounds are validated before use. Torn/malformed
+  records, stale or missing parents, cycles, conflicting/missing file sizes and overlong/deep
+  paths produce incomplete accounting and visible issues rather than fabricated totals.
+  The root is marked incomplete when any record fails. A damaged root or bootstrap aborts the scan.
+  Directory chains are bounded to 1024 levels and paths to 32,760 characters.
+- Results live in memory. There is no background scanning, telemetry from DiskVibe, cleanup,
+  deletion, shell execution, backup management or synchronization.
+
+### Optional Copilot setup
+
+AI requires an eligible GitHub Copilot subscription and an existing external
+[Copilot CLI sign-in](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli).
+DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
+it does not collect credentials, require a Microsoft account, or introduce an app login flow.
+External authentication is the only setup prerequisite involving another tool.
+Use **Copilot setup & sign-in help** for the official instructions.
+
+No Copilot client is started during app launch, scanning, browsing, payload preview, or
+cancellation of the consent dialog. After a completed scan with automatic summaries enabled,
+or a manually confirmed request, DiskVibe creates a fresh, tool-free Copilot session.
+Manual requests send the **same immutable message instance** shown in the preview.
+Authentication and runtime failures are shown in the guidance panel; local browsing continues.
+**Cancel** aborts the actual inference turn; a three-minute timeout also applies.
+Already-sent data cannot be recalled, and interrupted advice is labeled incomplete.
+
+### The sharing boundary
+
+The automatic option visibly discloses what is shared before scanning. Uncheck it to prevent
+automatic uploads; use **Review & summarize** instead when you want an exact preview first.
+Turning it off does not recall data already sent; use **Cancel** to stop an in-flight summary.
+Both routes send analysis instructions and the same bounded JSON snapshot:
+
+- Drive identifier, filesystem, total/free bytes, scope, capture time, scan method, skip/error
+  and excluded-hard-link counts, plus the active scanner's accounting rules.
+- Up to 100 folders sorted by recursive size descending, with direct size, recursive file count,
+  incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit.
+- The root is excluded by default. Including it consumes one of the 100 slots.
+- A warning that nested recursive totals overlap and must never be added together.
+
+No file contents, individual file names, or error-path details are included.
+The byte count is the actual UTF-8 message size. The token estimate uses roughly four
+characters per token; it is **not** a billing quote or an exact tokenizer count.
+The runtime also supplies a fixed read-only system instruction and protocol/authentication metadata.
+
+Profile masking is enabled by default for names beneath `\Users\`, case-insensitively.
+Aliases are consistent within a message and distinct between profiles. **This is not
+anonymization:** other sensitive folder names, custom profile locations, drive identifiers
+and sizes remain visible. Automatic summaries always mask profiles and exclude the root.
+For manual requests, review the entire preview before confirming. Changing a privacy control
+regenerates the preview; confirming freezes that exact version.
+
+Copilot runs in the SDK's empty mode with no tools. Configuration/instruction discovery,
+skills, hooks, host Git operations, MCP apps, extensions and session telemetry are disabled.
+Every unexpected tool permission is explicitly rejected. Recommendations are inert,
+selectable, natively formatted text, with no executable actions or automatic links.
+The prompt requests disjoint space consumers, likely cleanup categories, manual verification
+and accounting limitations; AI advice can still be wrong and always requires human review.
+GitHub processes approved messages under the user's Copilot policies. The SDK may retain
+local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
+of that state.
+
+## Development and verification
+
+```powershell
+dotnet test .\tests\DiskVibe.Tests\DiskVibe.Tests.csproj
+```
+
+Tests run on Windows. Raw-volume fixtures exercise the production MFT reader and parser:
+fragmented bootstrap/extension records, resident and large nonresident data, alternate streams,
+hard links and DOS aliases (including names stored in extension records), reparse descendants,
+metadata exclusions, stale parent/extension
+identities, cycles, orphaned records, torn sector fixups, inconsistent sizes and cancellation.
+The non-elevated native-volume error path is checked when running without administrator access.
+Fixtures verify bulk reads rather than one volume read per file.
+Other tests exercise recursive/direct accounting, real junction loops,
+empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
+overlaps, native consent confirmation/cancellation, automatic summary opt-out/cancellation,
+one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
+flags, two-level map click targets, live theme switching and permission rejection.
+They do not send scan data to an AI service or require a Copilot account.
+
+An elevated, live-volume performance/compatibility run must be done on a Windows machine with
+administrator access; synthetic fixtures cannot establish real-drive scan times or concurrent-change behavior.
+
+Projects:
+
+- `src\DiskVibe.Core`: scanner, immutable approved-message contract, overlap/redaction logic.
+- `src\DiskVibe`: WPF UI, consent dialog, weighted interactive map, Copilot SDK adapter.
+- `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.

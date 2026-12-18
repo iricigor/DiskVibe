@@ -1,0 +1,235 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Markdig;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+using MdTable = Markdig.Extensions.Tables.Table;
+using MdTableRow = Markdig.Extensions.Tables.TableRow;
+using WpfBlock = System.Windows.Documents.Block;
+
+namespace DiskVibe;
+
+public sealed class MarkdownView : FlowDocumentScrollViewer
+{
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
+    private long _revision;
+
+    public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
+        nameof(Markdown), typeof(string), typeof(MarkdownView),
+        new FrameworkPropertyMetadata("", (view, e) => ((MarkdownView)view).Render((string?)e.NewValue ?? "")));
+
+    public string Markdown
+    {
+        get => (string)GetValue(MarkdownProperty);
+        set => SetValue(MarkdownProperty, value);
+    }
+
+    public MarkdownView()
+    {
+        Background = Brushes.Transparent;
+        SetResourceReference(ForegroundProperty, "ForegroundBrush");
+        BorderThickness = new Thickness(0);
+        IsToolBarVisible = false;
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+    }
+
+    private void Render(string markdown)
+    {
+        var scroll = FindScrollViewer(this);
+        double previousOffset = scroll?.VerticalOffset ?? 0;
+        bool following = previousOffset > 0 && scroll is not null && scroll.ScrollableHeight - previousOffset < 16;
+        long revision = ++_revision;
+        Document = CreateDocument(markdown);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (revision != _revision) return;
+            var current = FindScrollViewer(this);
+            if (following) current?.ScrollToEnd();
+            else current?.ScrollToVerticalOffset(previousOffset);
+        });
+    }
+
+    internal static FlowDocument CreateDocument(string markdown)
+    {
+        var document = new FlowDocument
+        {
+            FontFamily = new FontFamily("Segoe UI"), FontSize = 14, TextAlignment = TextAlignment.Left,
+            PagePadding = new Thickness(0, 0, 12, 0), ColumnWidth = double.PositiveInfinity,
+            IsHyphenationEnabled = false
+        };
+        document.SetResourceReference(FlowDocument.ForegroundProperty, "ForegroundBrush");
+        try
+        {
+            AppendBlocks(document.Blocks, Markdig.Markdown.Parse(markdown, Pipeline));
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // Markdig rejects pathologically nested input; show the response verbatim instead of failing.
+            document.Blocks.Clear();
+            document.Blocks.Add(new Paragraph(new Run(markdown)) { Margin = new Thickness(0), LineHeight = 22 });
+        }
+        return document;
+    }
+
+    private static void AppendBlocks(BlockCollection target, ContainerBlock source)
+    {
+        foreach (var block in source)
+        {
+            switch (block)
+            {
+                case HeadingBlock heading:
+                    var title = Paragraph(heading.Inline);
+                    title.FontSize = heading.Level switch { 1 => 22, 2 => 18, _ => 15 };
+                    title.FontWeight = FontWeights.SemiBold;
+                    title.LineHeight = title.FontSize * 1.4;
+                    title.Margin = new Thickness(0, target.Count == 0 ? 0 : 20, 0, 8);
+                    target.Add(title);
+                    break;
+                case ParagraphBlock paragraph:
+                    target.Add(Paragraph(paragraph.Inline));
+                    break;
+                case ListBlock list:
+                    var bullets = new System.Windows.Documents.List
+                    {
+                        MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
+                        Margin = new Thickness(0, 0, 0, 12), Padding = new Thickness(20, 0, 0, 0), MarkerOffset = 6
+                    };
+                    if (list.IsOrdered && int.TryParse(list.OrderedStart, out int start) && start > 0)
+                        bullets.StartIndex = start;
+                    foreach (var item in list.OfType<ListItemBlock>())
+                    {
+                        var listItem = new ListItem { Margin = new Thickness(0, 0, 0, 6) };
+                        AppendBlocks(listItem.Blocks, item);
+                        bullets.ListItems.Add(listItem);
+                    }
+                    target.Add(bullets);
+                    break;
+                case CodeBlock code:
+                    var codeParagraph = new Paragraph(new Run(code.Lines.ToString()))
+                    {
+                        FontFamily = new FontFamily("Consolas"), FontSize = 12,
+                        Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 12), LineHeight = 19
+                    };
+                    codeParagraph.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
+                    codeParagraph.SetResourceReference(TextElement.BackgroundProperty, "CodeBackgroundBrush");
+                    target.Add(codeParagraph);
+                    break;
+                case MdTable table:
+                    target.Add(RenderTable(table));
+                    break;
+                case QuoteBlock quote:
+                    var section = new Section { Margin = new Thickness(12, 0, 0, 12) };
+                    section.SetResourceReference(TextElement.ForegroundProperty, "MutedBrush");
+                    AppendBlocks(section.Blocks, quote);
+                    target.Add(section);
+                    break;
+                case ThematicBreakBlock:
+                    var rule = new Paragraph { BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 4, 0, 16) };
+                    rule.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
+                    target.Add(rule);
+                    break;
+                case HtmlBlock html:
+                    // Treat all model output as text. Never interpret HTML or load its referenced assets.
+                    target.Add(new Paragraph(new Run(html.Lines.ToString())) { Margin = new Thickness(0, 0, 0, 12), LineHeight = 22 });
+                    break;
+                case ContainerBlock container:
+                    AppendBlocks(target, container);
+                    break;
+            }
+        }
+    }
+
+    private static Paragraph Paragraph(ContainerInline? source)
+    {
+        var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 12), LineHeight = 22 };
+        if (source is not null) AppendInlines(paragraph.Inlines, source);
+        return paragraph;
+    }
+
+    private static void AppendInlines(InlineCollection target, ContainerInline source)
+    {
+        foreach (var inline in source)
+        {
+            switch (inline)
+            {
+                case LiteralInline literal:
+                    target.Add(new Run(literal.Content.ToString()));
+                    break;
+                case CodeInline code:
+                    var codeRun = new Run(code.Content) { FontFamily = new FontFamily("Consolas"), FontSize = 12 };
+                    codeRun.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
+                    target.Add(codeRun);
+                    break;
+                case EmphasisInline emphasis:
+                    var span = new Span();
+                    if (emphasis.DelimiterCount >= 2) span.FontWeight = FontWeights.SemiBold;
+                    if (emphasis.DelimiterCount is 1 or 3) span.FontStyle = FontStyles.Italic;
+                    AppendInlines(span.Inlines, emphasis);
+                    target.Add(span);
+                    break;
+                case LineBreakInline line:
+                    target.Add(line.IsHard ? new LineBreak() : new Run(" "));
+                    break;
+                case LinkInline link:
+                    // Links and image alt text remain selectable text, never live URIs or images.
+                    var label = new Span();
+                    AppendInlines(label.Inlines, link);
+                    target.Add(label);
+                    break;
+                case AutolinkInline link:
+                    target.Add(new Run(link.Url));
+                    break;
+                case HtmlInline html:
+                    target.Add(new Run(html.Tag));
+                    break;
+                case ContainerInline container:
+                    AppendInlines(target, container);
+                    break;
+            }
+        }
+    }
+
+    private static WpfBlock RenderTable(MdTable source)
+    {
+        var table = new System.Windows.Documents.Table { CellSpacing = 0, Margin = new Thickness(0, 0, 0, 16), FontSize = 12 };
+        var group = new TableRowGroup();
+        foreach (var row in source.OfType<MdTableRow>())
+        {
+            var result = new System.Windows.Documents.TableRow();
+            foreach (var cell in row.OfType<Markdig.Extensions.Tables.TableCell>())
+            {
+                var resultCell = new System.Windows.Documents.TableCell
+                {
+                    Padding = new Thickness(6), BorderThickness = new Thickness(0, 0, 0, 1)
+                };
+                resultCell.SetResourceReference(System.Windows.Documents.TableCell.BorderBrushProperty, "BorderBrush");
+                if (row.IsHeader)
+                {
+                    resultCell.FontWeight = FontWeights.SemiBold;
+                    resultCell.SetResourceReference(TextElement.BackgroundProperty, "CodeBackgroundBrush");
+                }
+                AppendBlocks(resultCell.Blocks, cell);
+                result.Cells.Add(resultCell);
+            }
+            group.Rows.Add(result);
+        }
+        table.RowGroups.Add(group);
+        return table;
+    }
+
+    private static ScrollViewer? FindScrollViewer(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is ScrollViewer scroll) return scroll;
+            if (FindScrollViewer(child) is { } nested) return nested;
+        }
+        return null;
+    }
+
+}

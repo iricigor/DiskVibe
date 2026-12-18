@@ -1,0 +1,68 @@
+namespace DiskVibe.Core;
+
+public sealed record VolumeInfo(string Root, string Label, string FileSystem, long TotalBytes, long FreeBytes)
+{
+    public const double LowSpacePercent = 15;
+    public bool IsLocal { get; init; } = true;
+    public bool IsSystem { get; init; }
+    public string Kind { get; init; } = "Local disk";
+    public long UsedBytes => TotalBytes - FreeBytes;
+    public double UsedPercent => TotalBytes == 0 ? 0 : 100d * UsedBytes / TotalBytes;
+    public double FreePercent => TotalBytes == 0 ? 0 : 100d * FreeBytes / TotalBytes;
+    public bool IsLowSpace => TotalBytes > 0 && FreePercent < LowSpacePercent;
+    // Floor so a drive flagged as low never displays the threshold value itself.
+    public string FreePercentText => $"{Math.Floor(FreePercent):0}% free";
+    public string DisplayName => $"{(string.IsNullOrWhiteSpace(Label) ? "Local disk" : Label)} ({Root.TrimEnd('\\')})";
+    public string CapacityText => $"{ByteSize.Format(FreeBytes)} free of {ByteSize.Format(TotalBytes)}";
+    public string Details => $"File system: {FileSystem}  •  {Kind}" + (IsSystem ? "  •  Windows" : "");
+    public string FileSystemDescription => FileSystem.ToUpperInvariant() switch
+    {
+        "NTFS" => "Windows Standard",
+        "REFS" => "Resilient File System",
+        "EXFAT" => "Extended FAT",
+        "FAT32" or "FAT" => "File Allocation Table",
+        "CDFS" or "UDF" => "Optical Media",
+        _ => "Other File System"
+    };
+}
+
+public sealed class FolderEntry(string path, FolderEntry? parent)
+{
+    public string Path { get; } = path;
+    public string Name => System.IO.Path.GetFileName(Path.TrimEnd(System.IO.Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : Path;
+    public FolderEntry? Parent { get; } = parent;
+    public int Depth { get; } = parent is null ? 0 : parent.Depth + 1;
+    public long DirectBytes { get; internal set; }
+    public long RecursiveBytes { get; internal set; }
+    public long DirectFileCount { get; internal set; }
+    public long FileCount { get; internal set; }
+    public bool Incomplete { get; internal set; }
+}
+
+public sealed record ScanIssue(string Path, string Reason);
+public sealed record ScanProgress(long Folders, long Files, long Bytes, long ReparseSkipped, long Errors, TimeSpan Elapsed)
+{
+    public string Phase { get; init; } = "Enumerating directories";
+}
+public sealed record ScanSnapshot(
+    VolumeInfo Volume, string Scope, string Method, DateTimeOffset CapturedAt,
+    TimeSpan Elapsed, IReadOnlyList<FolderEntry> Folders,
+    long ReparseSkipped, long ErrorCount, IReadOnlyList<ScanIssue> Issues)
+{
+    public FolderEntry Root { get; } = Folders.Single(f => f.Parent is null);
+    public long HardLinkAliasesSkipped { get; init; }
+    public string Accounting { get; init; } =
+        "Logical file lengths; hard links may repeat. Reparse paths are excluded. Not allocated disk usage or a consistent filesystem snapshot.";
+}
+
+public static class ByteSize
+{
+    public static string Format(long bytes)
+    {
+        string[] units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+        double value = bytes;
+        var index = 0;
+        while (value >= 1024 && index < units.Length - 1) { value /= 1024; index++; }
+        return $"{value:0.#} {units[index]}";
+    }
+}

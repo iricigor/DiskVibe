@@ -1,0 +1,366 @@
+using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Documents;
+using System.Windows.Threading;
+using DiskVibe.Core;
+using GitHub.Copilot.Rpc;
+
+namespace DiskVibe.Tests;
+
+public sealed class NativeUiTests
+{
+    [Fact]
+    public async Task ConsentRequiresConfirmationPreservesExactPreviewAndNativeViewsRender()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "DiskVibe-ui-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "Users", "private-name", "Cache"));
+            for (int i = 0; i < 105; i++)
+                Directory.CreateDirectory(Path.Combine(directory, "Users", "private-name", "Cache", $"folder-{i}"));
+            await File.WriteAllBytesAsync(Path.Combine(directory, "Users", "private-name", "Cache", "data.bin"), new byte[128]);
+            var snapshot = await new DiskScanner().ScanAsync(
+                new(Path.GetPathRoot(directory)!, "UI test", "NTFS", 1_000_000, 500_000),
+                directory, false, null, CancellationToken.None);
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var app = new App();
+                    app.InitializeComponent();
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    const string summary = """
+                        ## Main space consumers
+
+                        **Build artifacts** occupy the most space. Review `C:\Users\<user-1>\Cache`.
+
+                        - Check the owning application first.
+                        - Nested folder totals are already included in their parents.
+
+                        ## Verify before cleaning
+
+                        Confirm that files are no longer needed.
+                        """;
+                    var sent = new List<AnalysisPayload>();
+                    bool waitForCancellation = false;
+                    var analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var main = new MainWindow(async (payload, progress, ct) =>
+                    {
+                        sent.Add(payload);
+                        progress.Report(summary);
+                        analysisEntered.TrySetResult();
+                        if (waitForCancellation) await Task.Delay(Timeout.Infinite, ct);
+                        return summary;
+                    }, refreshDrives: false);
+                    main.Measure(new Size(1400, 960));
+                    main.Arrange(new Rect(0, 0, 1400, 960));
+                    Assert.False(main.CanAnalyze);
+                    Assert.Empty(main.Rows);
+                    Assert.Equal("#FF0E131B", main.Background.ToString());
+                    string otherRoot = snapshot.Volume.Root.StartsWith("Q", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
+                    var refs = new VolumeInfo(otherRoot, "ReFS", "ReFS", 1000, 145);
+                    main.SelectedDrive = refs;
+                    main.FastMode = true;
+                    Assert.False(main.FastMode);
+                    Assert.False(main.CanChooseFastMode);
+                    Assert.Contains("Standard", main.FastModeReadiness);
+                    main.SelectedDrive = new(@"C:\", "Mapped network drive", "NTFS", 1000, 500) { IsLocal = false };
+                    Assert.False(main.CanUseFastMode);
+                    main.Drives.Add(snapshot.Volume);
+                    main.Drives.Add(refs);
+                    main.SelectedDrive = snapshot.Volume;
+                    Assert.Equal(2, main.DriveView.Groups!.Count);
+                    Assert.True(main.ShowDrives);
+                    Assert.True(refs.IsLowSpace);
+                    Assert.Equal("14% free", refs.FreePercentText);
+                    Assert.False(snapshot.Volume.IsLowSpace);
+
+                    var cancelled = new ConsentWindow(snapshot);
+                    Assert.Null(cancelled.ApprovedPayload);
+                    cancelled.ContentRendered += (_, _) => cancelled.DialogResult = false;
+                    Assert.False(cancelled.ShowDialog());
+                    Assert.Null(cancelled.ApprovedPayload);
+
+                    var confirmed = new ConsentWindow(snapshot);
+                    confirmed.ContentRendered += (_, _) =>
+                    {
+                        var mask = (CheckBox)confirmed.FindName("MaskProfiles");
+                        var root = (CheckBox)confirmed.FindName("IncludeRoot");
+                        var preview = (TextBox)confirmed.FindName("Preview");
+                        Assert.DoesNotContain("private-name", preview.Text);
+                        mask.IsChecked = false;
+                        Assert.Contains("private-name", preview.Text);
+                        mask.IsChecked = true;
+                        root.IsChecked = true;
+                        string approvedText = preview.Text;
+                        var button = FindButton((DependencyObject)confirmed.Content, "Confirm & analyze");
+                        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        Assert.Equal(approvedText, confirmed.ApprovedPayload!.Prompt);
+                        Assert.DoesNotContain("private-name", confirmed.ApprovedPayload.Prompt);
+                        Assert.True(confirmed.ApprovedPayload.Masked);
+                    };
+                    Assert.True(confirmed.ShowDialog());
+                    Assert.NotNull(confirmed.ApprovedPayload);
+
+                    main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
+                        .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                    Assert.Equal(128, Assert.Single(main.Rows).RecursiveBytes);
+                    Assert.Equal(0, Assert.Single(main.Rows).DirectBytes);
+                    var usersTile = Assert.Single(((SpaceMap)main.FindName("Map")).Tiles);
+                    Assert.Equal("private-name", Assert.Single(usersTile.Children).Folder!.Name);
+                    Assert.True(main.CanViewResults);
+                    main.SelectedDrive = refs;
+                    Assert.True(main.HasSnapshot);
+                    Assert.False(main.CanViewResults);
+                    main.SelectedDrive = snapshot.Volume;
+                    FindButton(main, "View results").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Assert.False(main.ShowDrives);
+                    Assert.Equal(snapshot.Volume.DisplayName, main.ResultsTitle);
+                    main.Navigate(Assert.Single(main.Rows).Folder);
+                    Assert.True(main.CanGoUp);
+                    Assert.Equal("private-name", Assert.Single(main.Rows).Name);
+                    main.Search = "no matching folder";
+                    Assert.Empty(main.Rows);
+                    main.Search = "";
+                    Assert.Single(main.Rows);
+                    main.Navigate(snapshot.Root);
+                    main.UpdateLayout();
+                    var windowImage = new RenderTargetBitmap(1400, 960, 96, 96, PixelFormats.Pbgra32);
+                    windowImage.Render(main);
+
+                    VerifyReadableInertMarkdown();
+                    RunWithDispatcher(async () =>
+                    {
+                        var completed = snapshot with { ErrorCount = 1 };
+                        main.PresentSnapshot(completed, snapshot.Folders.Where(f => f.Parent is not null)
+                            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                        string notice = main.Notice;
+                        main.AutoSummarize = false;
+                        await main.SummarizeCompletedScanAsync(completed, true);
+                        Assert.Empty(sent);
+                        main.AutoSummarize = true;
+                        await main.SummarizeCompletedScanAsync(completed, false);
+                        await main.SummarizeCompletedScanAsync(snapshot, true);
+                        Assert.Empty(sent);
+
+                        await main.SummarizeCompletedScanAsync(completed, true);
+                        var payload = Assert.Single(sent);
+                        Assert.Equal(100, payload.FolderCount);
+                        Assert.True(payload.Masked);
+                        Assert.DoesNotContain("private-name", payload.Prompt);
+                        using var json = JsonDocument.Parse(payload.SnapshotJson);
+                        Assert.False(json.RootElement.GetProperty("rootIncluded").GetBoolean());
+                        Assert.Equal(summary, main.AnalysisText);
+                        Assert.Equal(notice, main.Notice);
+                        Assert.False(main.IsAnalyzing);
+                        Assert.Contains("top 100", main.AnalysisStatus);
+                        var view = (MarkdownView)main.FindName("SummaryView");
+                        Assert.DoesNotContain("##", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
+                        Assert.Contains(view.Document.Blocks.OfType<Paragraph>(), p => p.FontSize == 18);
+                        VerifyThemeSwitch(main, completed, view);
+
+                        await main.SummarizeCompletedScanAsync(completed, true);
+                        Assert.Single(sent);
+                        var optedOut = completed with { CapturedAt = completed.CapturedAt.AddSeconds(2) };
+                        main.PresentSnapshot(optedOut, snapshot.Folders.Where(f => f.Parent is not null)
+                            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                        var preparing = main.SummarizeCompletedScanAsync(optedOut, true);
+                        // The analysis slot is claimed before the payload is built, so a manual review cannot run concurrently.
+                        Assert.True(main.IsAnalyzing);
+                        Assert.False(main.CanAnalyze);
+                        main.AutoSummarize = false;
+                        await preparing;
+                        Assert.Single(sent);
+                        Assert.False(main.IsAnalyzing);
+                        Assert.Contains("Nothing was sent", main.AnalysisStatus);
+                        main.AutoSummarize = true;
+                        waitForCancellation = true;
+                        analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        var next = completed with { CapturedAt = completed.CapturedAt.AddSeconds(1) };
+                        main.PresentSnapshot(next, snapshot.Folders.Where(f => f.Parent is not null)
+                            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                        var running = main.SummarizeCompletedScanAsync(next, true);
+                        await analysisEntered.Task;
+                        Assert.True(main.IsAnalyzing);
+                        FindButton(main, "Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        await running;
+                        Assert.Equal(2, sent.Count);
+                        Assert.False(main.IsAnalyzing);
+                        Assert.Contains("incomplete", main.AnalysisStatus);
+                    });
+
+                    var map = new SpaceMap();
+                    var large = new FolderEntry(Path.Combine(directory, "Large"), snapshot.Root);
+                    var small = new FolderEntry(Path.Combine(directory, "Small"), snapshot.Root);
+                    map.SetTiles([
+                        new("Main", 80, Brushes.Aquamarine, snapshot.Root)
+                        {
+                            Children = [new("Large", 60, Brushes.Teal, large), new("Small", 20, Brushes.SeaGreen, small)]
+                        },
+                        new("Other", 20, Brushes.CornflowerBlue, null),
+                        new("Empty", 0, Brushes.Gray, null)
+                    ]);
+                    map.Measure(new Size(700, 300));
+                    map.Arrange(new Rect(0, 0, 700, 300));
+                    // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
+                    var drawing = VisualTreeHelper.GetDrawing(map);
+                    Assert.NotNull(drawing);
+                    Assert.InRange(drawing.Bounds.Width, 690, 700);
+                    Assert.InRange(drawing.Bounds.Height, 290, 300);
+                    Assert.Same(large, map.FolderAt(new Point(100, 150)));
+                    Assert.Same(small, map.FolderAt(new Point(480, 150)));
+                    Assert.Same(snapshot.Root, map.FolderAt(new Point(100, 10)));
+                    Assert.Null(map.FolderAt(new Point(650, 150)));
+                    var last = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) };
+                    main.PresentSnapshot(last, snapshot.Folders.Where(f => f.Parent is not null)
+                        .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                    Assert.True(main.CanAnalyze);
+                    main.Close();
+                    RunWithDispatcher(() => main.SummarizeCompletedScanAsync(last, true));
+                    Assert.Equal(2, sent.Count);
+                    app.Shutdown();
+                    finished.TrySetResult();
+                }
+                catch (Exception ex) { finished.TrySetException(ex); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void VerifyReadableInertMarkdown()
+    {
+        var document = MarkdownView.CreateDocument("""
+            # Heading
+
+            **Important** and *readable* with `C:\folder\path`.
+
+            - First item
+            - Second item
+
+            | Folder | Size |
+            | --- | --- |
+            | Cache | 2 GiB |
+
+            [label](https://example.invalid/action) ![image alt](file:///C:/private.png)
+
+            <script>never execute this</script>
+
+            ```
+            plain code
+            ```
+
+            Streaming **partial
+            """);
+        var plain = new TextRange(document.ContentStart, document.ContentEnd).Text;
+        Assert.Contains("Heading", plain);
+        Assert.DoesNotContain("# Heading", plain);
+        Assert.DoesNotContain("**Important**", plain);
+        Assert.Contains("image alt", plain);
+        Assert.Contains(document.Blocks.OfType<Paragraph>(), p => p.FontSize == 22);
+        Assert.Single(document.Blocks.OfType<System.Windows.Documents.List>());
+        Assert.Single(document.Blocks.OfType<System.Windows.Documents.Table>());
+        var elements = Descendants(document).ToArray();
+        Assert.Contains(elements.OfType<Span>(), span => span.FontWeight == FontWeights.SemiBold);
+        Assert.DoesNotContain(elements, element => element is Hyperlink or InlineUIContainer or BlockUIContainer or Image);
+        var nested = MarkdownView.CreateDocument(string.Concat(Enumerable.Repeat("> ", 130)) + "deep");
+        Assert.EndsWith("deep", new TextRange(nested.ContentStart, nested.ContentEnd).Text.TrimEnd());
+    }
+
+    private static void VerifyThemeSwitch(MainWindow main, ScanSnapshot snapshot, MarkdownView view)
+    {
+        var toggle = (ToggleButton)main.FindName("ThemeToggle");
+        var document = view.Document;
+        var code = Descendants(document).OfType<Run>().Single(run => run.Text.StartsWith(@"C:\Users\"));
+        var consent = new ConsentWindow(snapshot);
+        var preview = (TextBox)consent.FindName("Preview");
+        main.Show();
+        main.UpdateLayout();
+        Assert.False(toggle.IsChecked);
+        Assert.Equal("Switch to light mode", System.Windows.Automation.AutomationProperties.GetName(toggle));
+        Assert.True(toggle.TransformToAncestor(main).Transform(new Point()).X > main.ActualWidth - 100);
+        var path = main.CurrentPath;
+        toggle.IsChecked = true;
+        main.UpdateLayout();
+        Assert.True(main.IsLightTheme);
+        Assert.Equal("Switch to dark mode", System.Windows.Automation.AutomationProperties.GetName(toggle));
+        Assert.Equal("#FFF5F7FA", main.Background.ToString());
+        Assert.Equal("#FF182334", document.Foreground.ToString());
+        Assert.Equal("#FF2E5C20", code.Foreground.ToString());
+        Assert.Equal("#FFF5F7FA", consent.Background.ToString());
+        Assert.Equal("#FF182334", preview.Foreground.ToString());
+        Assert.Equal("#FFEDF1F6", preview.Background.ToString());
+        Assert.Same(document, view.Document);
+        Assert.Equal(path, main.CurrentPath);
+        Assert.Single(main.Rows);
+        toggle.IsChecked = false;
+        main.UpdateLayout();
+        Assert.False(main.IsLightTheme);
+        Assert.Equal("#FF0E131B", main.Background.ToString());
+        Assert.Equal("#FFF2F5FA", document.Foreground.ToString());
+        Assert.Equal("#FFC5E4AC", code.Foreground.ToString());
+        Assert.Equal("#FF111822", preview.Background.ToString());
+        consent.Close();
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
+    }
+
+    private static void RunWithDispatcher(Func<Task> action)
+    {
+        var frame = new DispatcherFrame();
+        Exception? error = null;
+        Dispatcher.CurrentDispatcher.BeginInvoke(async () =>
+        {
+            try { await action(); }
+            catch (Exception ex) { error = ex; }
+            finally { frame.Continue = false; }
+        });
+        Dispatcher.PushFrame(frame);
+        if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
+    }
+
+#pragma warning disable GHCP001
+    [Fact]
+    public async Task EvenAnUnexpectedToolPermissionRequestIsRejected()
+    {
+        var config = CopilotAnalysis.CreateReadOnlyConfig(Path.GetTempPath());
+        // The handler rejects requests independently of their contents.
+        var result = await config.OnPermissionRequest!(null!, null!);
+        Assert.Equal(PermissionDecision.Reject("test").Kind, result.Kind);
+        Assert.Empty(config.AvailableTools!);
+        Assert.False(config.EnableConfigDiscovery);
+        Assert.True(config.SkipCustomInstructions);
+        Assert.False(config.RequestExtensions);
+    }
+#pragma warning restore GHCP001
+
+    private static Button FindButton(DependencyObject parent, string content)
+        => FindButtonOrNull(parent, content) ?? throw new InvalidOperationException($"Button not found: {content}");
+
+    private static Button? FindButtonOrNull(DependencyObject parent, string content)
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>())
+        {
+            if (child is Button button && Equals(button.Content, content)) return button;
+            if (FindButtonOrNull(child, content) is { } nested) return nested;
+        }
+        return null;
+    }
+}
