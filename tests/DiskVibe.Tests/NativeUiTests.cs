@@ -12,7 +12,7 @@ using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using DiskVibe.Core;
-using GitHub.Copilot.Rpc;
+using Microsoft.Copilot.Rpc;
 
 namespace DiskVibe.Tests;
 
@@ -391,20 +391,57 @@ public sealed class NativeUiTests
         if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
     }
 
-#pragma warning disable GHCP001
+#pragma warning disable MCPSDK001
     [Fact]
     public async Task EvenAnUnexpectedToolPermissionRequestIsRejected()
     {
-        var config = CopilotAnalysis.CreateReadOnlyConfig(Path.GetTempPath());
+        var options = CopilotAnalysis.CreateReadOnlyOptions(Path.GetTempPath());
         // The handler rejects requests independently of their contents.
-        var result = await config.OnPermissionRequest!(null!, null!);
+        var result = await options.Permissions.OnRequest!(null!, null!);
         Assert.Equal(PermissionDecision.Reject("test").Kind, result.Kind);
-        Assert.Empty(config.AvailableTools!);
-        Assert.False(config.EnableConfigDiscovery);
-        Assert.True(config.SkipCustomInstructions);
-        Assert.False(config.RequestExtensions);
+        Assert.Empty(options.Tools.AvailableTools!);
+        Assert.False(options.EnableConfigDiscovery);
+        Assert.True(options.Instructions.SkipCustomInstructions);
+        Assert.False(options.Extensions.Enabled);
+        Assert.False(options.Skills.Enabled);
+        Assert.Empty(options.Mcp.Servers!);
     }
-#pragma warning restore GHCP001
+#pragma warning restore MCPSDK001
+
+    [Fact]
+    public void CopilotCliComesFromTheConfiguredPathThenPathThenWinGet()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "diskvibe-cli-" + Guid.NewGuid().ToString("N"));
+        string Install(string directory)
+        {
+            string file = Path.Combine(root, directory, "copilot.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, []);
+            return file;
+        }
+        try
+        {
+            string first = Install("first"), second = Install("second"), configured = Install("configured");
+            string winGet = Install(@"local\Microsoft\WinGet\Packages\GitHub.Copilot_Microsoft.Winget.Source_8wekyb3d8bbwe");
+            string local = Path.Combine(root, "local");
+            var environment = new Dictionary<string, string?>
+            {
+                ["PATH"] = $"first;{Path.Combine(root, "missing")};{Path.GetDirectoryName(first)};{Path.GetDirectoryName(second)}"
+            };
+            string? Find() => CopilotCli.Find(environment.GetValueOrDefault, local);
+
+            Assert.Equal(first, Find());
+            environment["COPILOT_CLI_PATH"] = configured;
+            Assert.Equal(configured, Find());
+            // Relative locations are never trusted, so the PATH-less fallback is the WinGet install.
+            environment["COPILOT_CLI_PATH"] = "copilot.exe";
+            environment["PATH"] = "first";
+            Assert.Equal(winGet, Find());
+            Directory.Delete(Path.GetDirectoryName(winGet)!, true);
+            Assert.Null(Find());
+        }
+        finally { Directory.Delete(root, true); }
+    }
 
     private static Button FindButton(DependencyObject parent, string content)
         => FindButtonOrNull(parent, content) ?? throw new InvalidOperationException($"Button not found: {content}");

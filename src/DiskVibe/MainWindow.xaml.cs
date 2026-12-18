@@ -547,7 +547,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             AnalysisStatus = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or TimeoutException
-            or System.ComponentModel.Win32Exception or GitHub.Copilot.RemoteRpcException
+            or System.ComponentModel.Win32Exception or Microsoft.Copilot.RemoteRpcException
             or UnauthorizedAccessException or System.Text.Json.JsonException or AggregateException)
         {
             AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
@@ -633,8 +633,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void CopilotHelp_Click(object sender, RoutedEventArgs e)
     {
         ShowInfo("Using GitHub Copilot",
-            "AI is optional. DiskVibe needs an eligible GitHub Copilot subscription and an existing external Copilot CLI sign-in. There is no DiskVibe account or Microsoft account requirement.\n\n" +
-            "Use the official GitHub Copilot CLI setup and external sign-in instructions. Return here and retry after signing in. The app does not open a terminal, collect passwords, or silently retry requests.\n\n" +
+            "AI is optional. DiskVibe uses the GitHub Copilot CLI already installed on this PC and its existing sign-in; it does not bundle its own copy. It looks for COPILOT_CLI_PATH, then copilot.exe on PATH, then the WinGet install. You also need an eligible GitHub Copilot subscription. There is no DiskVibe account or Microsoft account requirement.\n\n" +
+            "Use the official GitHub Copilot CLI setup and external sign-in instructions. Return here and retry after installing and signing in. The app does not open a terminal, collect passwords, or silently retry requests.\n\n" +
             "The setup documentation will open in your default browser. Scanning and folder browsing remain available without authentication.");
         try
         {

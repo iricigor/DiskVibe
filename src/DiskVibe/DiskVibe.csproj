@@ -8,6 +8,8 @@
     <UseWPF>true</UseWPF>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Assets\DiskVibe.ico</ApplicationIcon>
+    <!-- Copilot summaries use the user's installed GitHub Copilot CLI over stdio, so no runtime is downloaded or bundled. -->
+    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,23 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DiskVibe.Core\DiskVibe.Core.csproj" />
-    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.34" />
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.16" />
     <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
-
-  <!-- DiskVibe uses the SDK's default stdio connection (copilot-runtime.exe plus the adjacent runtime.node).
-       copilot_runtime.dll is the in-process FFI host: a byte-identical 153 MiB copy of runtime.node that stdio never
-       loads, so it is left out of build and publish output. Revisit on SDK upgrades that host the runtime in-process. -->
-  <Target Name="ExcludeInProcessCopilotRuntime" AfterTargets="_RegisterCopilotCliForCopy">
-    <ItemGroup>
-      <_InProcessCopilotRuntime Include="@(ContentWithTargetPath)"
-                                Condition="'%(ContentWithTargetPath.TargetPath)' == 'runtimes\$(RuntimeIdentifier)\native\copilot_runtime.dll'" />
-      <!-- Match on TargetPath: runtime.node itself shares the same source file and must stay. -->
-      <ContentWithTargetPath Remove="@(_InProcessCopilotRuntime)" MatchOnMetadata="TargetPath" MatchOnMetadataOptions="PathLike" />
-    </ItemGroup>
-  </Target>
-  <Target Name="DeleteInProcessCopilotRuntime" AfterTargets="_CopyCopilotCliToOutput">
-    <Delete Files="$(OutDir)runtimes\$(RuntimeIdentifier)\native\copilot_runtime.dll" />
-  </Target>
 
 </Project>

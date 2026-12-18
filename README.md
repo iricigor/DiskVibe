@@ -21,13 +21,11 @@ To produce a self-contained folder that runs without a separately installed .NET
 dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\DiskVibe
 ```
 
-The pinned Copilot SDK downloads its matching runtime during restore/build and verifies
-the release archive checksums. Network access is needed for this first build.
-Keep the published runtime files alongside the executable; this is not a single-file app.
-The folder is about 365 MiB: roughly 200 MiB is the pinned Copilot runtime the SDK bundles (DiskVibe drops
-the SDK's byte-identical 153 MiB in-process copy, because it connects over stdio) and roughly 140 MiB is
-.NET and WPF. An already installed Copilot CLI cannot replace the bundled runtime yet: GitHub.Copilot.SDK
-1.0.34 speaks runtime protocol 3, while current CLI releases speak protocol 4.
+Keep the published files alongside the executable; this is not a single-file app.
+The folder is about 170 MiB, almost all of it .NET and WPF: DiskVibe bundles no Copilot runtime.
+AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through
+Microsoft.Copilot.SDK 2.0.16 (runtime protocol 4; verified with Copilot CLI 1.0.128). If a CLI update
+changes the protocol, DiskVibe explains that the CLI and DiskVibe must be updated together and sends nothing.
 
 ## Using the app
 
@@ -120,11 +118,14 @@ the SDK's byte-identical 153 MiB in-process copy, because it connects over stdio
 
 ### Optional Copilot setup
 
-AI requires an eligible GitHub Copilot subscription and an existing external
+AI requires an eligible GitHub Copilot subscription and the GitHub Copilot CLI installed with an existing external
 [Copilot CLI sign-in](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli).
+DiskVibe starts that CLI rather than bundling its own copy. It uses `COPILOT_CLI_PATH` (an absolute path) if set,
+then the first `copilot.exe` on `PATH`, then the per-user WinGet install. If DiskVibe runs as administrator,
+the CLI it starts runs elevated too; `COPILOT_CLI_PATH` pins a specific executable.
 DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
 it does not collect credentials, require a Microsoft account, or introduce an app login flow.
-External authentication is the only setup prerequisite involving another tool.
+Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
 Use **Copilot setup & sign-in help** for the official instructions.
 
 No Copilot client is started during app launch, scanning, browsing, payload preview, or
@@ -167,12 +168,14 @@ For manual requests, review the entire preview before confirming. Changing a pri
 regenerates the preview; confirming freezes that exact version.
 
 Copilot runs in the SDK's empty mode with no tools. Configuration/instruction discovery,
-skills, hooks, host Git operations, MCP apps, extensions and session telemetry are disabled.
+skills, hooks, host Git operations, MCP apps, extensions, image generation, tool search, schedules,
+memory and session telemetry are disabled. Because the CLI updates independently of DiskVibe, each session
+confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
 Every unexpected tool permission is explicitly rejected. Recommendations are inert,
 selectable, natively formatted text, with no executable actions or automatic links.
 The prompt requests a scan-status line, disjoint space consumers, likely cleanup categories with safe
 manual steps, and three follow-up questions; AI advice can still be wrong and always requires human review.
-GitHub processes approved messages under the user's Copilot policies. The SDK may retain
+GitHub processes approved messages under the user's Copilot policies. The Copilot CLI may retain
 local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
 of that state.
 
@@ -195,7 +198,7 @@ Other tests exercise recursive/direct accounting, real junction loops,
 empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
 overlaps, native consent confirmation/cancellation, automatic summary opt-out/cancellation,
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
-flags, two-level map click targets, live theme switching and permission rejection.
+flags, two-level map click targets, live theme switching, permission rejection and Copilot CLI discovery order.
 They do not send scan data to an AI service or require a Copilot account.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with
