@@ -24,8 +24,11 @@ public sealed class PayloadTests : IDisposable
         using var json = JsonDocument.Parse(payload.SnapshotJson);
         var folders = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
         Assert.Equal(100, folders.Length);
-        Assert.Equal(105, folders[0].GetProperty("recursiveBytes").GetInt64());
-        Assert.Equal(6, folders[^1].GetProperty("recursiveBytes").GetInt64());
+        Assert.Equal("105 B", folders[0].GetProperty("recursiveSize").GetString());
+        Assert.Equal("6 B", folders[^1].GetProperty("recursiveSize").GetString());
+        var drive = json.RootElement.GetProperty("drive");
+        Assert.Equal(50, drive.GetProperty("freePercent").GetInt32());
+        Assert.Equal("complete", drive.GetProperty("status").GetString());
         Assert.DoesNotContain(folders, f => f.GetProperty("path").GetString() == snapshot.Scope);
         Assert.DoesNotContain("not-shared-file-name", payload.Prompt);
         Assert.Equal(Encoding.UTF8.GetByteCount(payload.Prompt), payload.Utf8Bytes);
@@ -59,6 +62,48 @@ public sealed class PayloadTests : IDisposable
         }
         Assert.Contains("alice", AnalysisPayloadBuilder.Build(snapshot, false).Prompt);
         Assert.DoesNotContain("alice", masked.Prompt);
+    }
+
+    [Fact]
+    public async Task SizesAreCultureInvariantAndFollowUpsReuseTheSharedSnapshot()
+    {
+        string folder = Directory.CreateDirectory(Path.Combine(_root, "Users", "alice", "Cache")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(folder, "data.bin"), new byte[1536]);
+        var snapshot = await ScanAsync();
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        AnalysisPayload basis;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+            basis = AnalysisPayloadBuilder.Build(snapshot, true);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+        using var json = JsonDocument.Parse(basis.SnapshotJson);
+        Assert.Equal("1.5 KiB", json.RootElement.GetProperty("folders")[0].GetProperty("recursiveSize").GetString());
+
+        var followUp = AnalysisPayloadBuilder.FollowUp(basis, "Earlier answer about Cache.", "What is stored in Cache?");
+        Assert.Equal(basis.SnapshotJson, followUp.SnapshotJson);
+        Assert.Contains(basis.SnapshotJson, followUp.Prompt);
+        Assert.Contains("What is stored in Cache?", followUp.Prompt);
+        Assert.Contains("Earlier answer about Cache.", followUp.Prompt);
+        Assert.DoesNotContain("alice", followUp.Prompt);
+        Assert.True(followUp.Masked);
+    }
+
+    [Theory]
+    [InlineData("## Follow-up questions")]
+    [InlineData("### Suggested follow-ups:")]
+    [InlineData("**Follow-up questions:**")]
+    public void FollowUpQuestionsAreSeparatedFromTheDisplayedAnswer(string heading)
+    {
+        string answer = $"**Scan complete** · 50 GiB drive\n\n## Biggest space users\n\n- `C:\\Users` – 12 GiB\n\n{heading}\n\n"
+            + "1. What is `node_modules`?\n2. **How can I clean temp files?**\n- \"Is Docker data safe to prune?\"\n- A fourth question is ignored";
+        var (body, questions) = CopilotResponse.SplitFollowUps(answer);
+        Assert.EndsWith("- `C:\\Users` – 12 GiB", body);
+        Assert.Equal(["What is node_modules?", "How can I clean temp files?", "Is Docker data safe to prune?"], questions);
+        var (unchanged, none) = CopilotResponse.SplitFollowUps("## Biggest space users\n\n- Follow-up items are not a heading");
+        Assert.Equal("## Biggest space users\n\n- Follow-up items are not a heading", unchanged);
+        Assert.Empty(none);
     }
 
     [Theory]

@@ -24,37 +24,51 @@ dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-conta
 The pinned Copilot SDK downloads its matching runtime during restore/build and verifies
 the release archive checksums. Network access is needed for this first build.
 Keep the published runtime files alongside the executable; this is not a single-file app.
+The folder is about 365 MiB: roughly 200 MiB is the pinned Copilot runtime the SDK bundles (DiskVibe drops
+the SDK's byte-identical 153 MiB in-process copy, because it connects over stdio) and roughly 140 MiB is
+.NET and WPF. An already installed Copilot CLI cannot replace the bundled runtime yet: GitHub.Copilot.SDK
+1.0.34 speaks runtime protocol 3, while current CLI releases speak protocol 4.
 
 ## Using the app
 
 1. DiskVibe opens on **This PC • Storage & Drives**: ready drives appear as cards grouped by file
-   system, with total free space across drives at the top. Each card shows the drive's free space,
-   a used-space bar labelled with the free percentage, file system and drive type. The Windows drive
-   carries a Windows logo; drives with less than 15% free turn amber with a warning badge.
-   **Properties** opens the drive's Windows properties. Use the top-right sun/moon switch for light/dark mode.
-2. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is enabled by default when
-   running as administrator on an NTFS drive. Otherwise continue with Standard mode or use
-   **Permissions…** to explicitly request a restart through Windows' administrator prompt.
-   A restart discards current in-memory results.
-3. Select **Scan** (or double-click a card / press Enter). The results page shows progress with discovered
-   folders, files, logical bytes and skips. **Cancel scan** discards partial results without changing any files.
-   Use the **This PC** breadcrumb to return to the drives; **View results** reopens the latest scan
-   of the selected drive without rescanning.
-4. The two-level space map shows each folder as a labelled frame containing its largest subfolders
+   system (NTFS first, then ReFS, then others), with total free space across drives at the top. Each card
+   shows the drive's free space, a used-space bar labelled with the free percentage, file system and drive type.
+   Icons reflect the storage detected without administrator rights: NVMe SSD, SSD, hard disk, USB drive,
+   SD card, virtual disk, network drive or optical drive. The Windows drive carries a Windows logo; Dev Drives
+   (detectable only when running as administrator) show `</>`. Drives with less than 15% free turn amber with
+   a warning badge. **Properties** opens the drive's Windows properties.
+2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
+   for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
+3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
+   **Restart as administrator**. It explains the trade-off and asks before restarting through Windows'
+   administrator prompt; a restart discards current in-memory results.
+4. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is used for whole local NTFS drives
+   when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
+5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
+   results, they open instead; use **Scan again** on the results page to rescan. Arrow keys only move the
+   selection. Starting a scan cancels a still-running Copilot summary of the previous scan.
+   The results page shows progress with discovered folders, files, logical bytes and skips.
+   **Cancel scan** discards partial results without changing any files. Use the **This PC** breadcrumb to
+   return to the drives.
+6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
    (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
-   frame's header to open that folder. Double-click a table row to drill down. The table supports numeric
-   column sorting and name filtering. Enter opens a selected row; Backspace goes up.
+   frame's header to open that folder. Double-click a row in the compact folder table to drill down. The table
+   supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
    current folder, independently of the table's name filter.
-5. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. The volume bar beside
-   the scan status shows volume-reported used, free and total space.
-6. After a successful scan, Copilot automatically summarizes the top 100 folders and their sizes.
+7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
+   appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
+   total space.
+8. After a successful scan, Copilot automatically summarizes the top 100 folders and their sizes.
    Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
    turning the option off while the summary is being prepared sends nothing.
+   The answer is short: a first line with the scan result and a disk overview (size and free space), the
+   biggest space users, what is worth checking, and three suggested follow-up questions shown as buttons.
+   Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
-   Only one summary runs at a time. Summaries use native formatted headings, paragraphs and lists in a
-   resizable reading pane.
+   Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
 
 ### Scan methods and accounting
 
@@ -126,12 +140,17 @@ automatic uploads; use **Review & summarize** instead when you want an exact pre
 Turning it off does not recall data already sent; use **Cancel** to stop an in-flight summary.
 Both routes send analysis instructions and the same bounded JSON snapshot:
 
-- Drive identifier, filesystem, total/free bytes, scope, capture time, scan method, skip/error
-  and excluded-hard-link counts, plus the active scanner's accounting rules.
+- Drive identifier, filesystem, total/free size, percent free, scan status, scope, capture time, scan method,
+  skip/error and excluded-hard-link counts, plus the active scanner's accounting rules.
 - Up to 100 folders sorted by recursive size descending, with direct size, recursive file count,
   incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit.
+- Sizes are rounded, culture-invariant strings such as `11.3 GiB` (matching the app's tables), so
+  answers never quote raw byte counts.
 - The root is excluded by default. Including it consumes one of the 100 slots.
 - A warning that nested recursive totals overlap and must never be added together.
+
+A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
+masking and root choices), the question, and up to 6,000 characters of the earlier answer.
 
 No file contents, individual file names, or error-path details are included.
 The byte count is the actual UTF-8 message size. The token estimate uses roughly four
@@ -149,8 +168,8 @@ Copilot runs in the SDK's empty mode with no tools. Configuration/instruction di
 skills, hooks, host Git operations, MCP apps, extensions and session telemetry are disabled.
 Every unexpected tool permission is explicitly rejected. Recommendations are inert,
 selectable, natively formatted text, with no executable actions or automatic links.
-The prompt requests disjoint space consumers, likely cleanup categories, manual verification
-and accounting limitations; AI advice can still be wrong and always requires human review.
+The prompt requests a scan-status line, disjoint space consumers, likely cleanup categories with safe
+manual steps, and three follow-up questions; AI advice can still be wrong and always requires human review.
 GitHub processes approved messages under the user's Copilot policies. The SDK may retain
 local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
 of that state.

@@ -27,16 +27,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
-    private bool _fastMode;
+    private bool _preferFastMode = true;
     private bool _autoSummarize = true;
     private bool _showDrives = true;
     private readonly bool _isElevated = IsAdministrator();
     private string _search = "", _scanStatus = "Ready when you are.", _scanDetail = "Choose a drive and start a local, read-only scan.";
-    private string _notice = "", _analysisStatus = "No summary sent yet.";
+    private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
+    private string _conversation = "";
+    private AnalysisPayload? _conversationPayload;
+    private Task _analysisTask = Task.CompletedTask;
+    private VolumeInfo? _pressedDrive;
     private const string Introduction = """
         ### Scan a drive to get a summary
 
-        Copilot will summarize the **top 100 folders by size**, explain the main space consumers, and suggest things to verify before cleaning.
+        Copilot will summarize the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click.
 
         Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
 
@@ -49,6 +53,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public ObservableCollection<VolumeInfo> Drives { get; } = [];
     public ICollectionView DriveView { get; }
     public IReadOnlyList<FolderRow> Rows { get; private set; } = [];
+    /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
+    public ObservableCollection<string> FollowUps { get; } = [];
+    public bool ShowFollowUps => FollowUps.Count > 0 && !IsAnalyzing;
+    public string MaximizeGlyph => WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+    public string MaximizeLabel => WindowState == WindowState.Maximized ? "Restore" : "Maximize";
 
     /// <summary>True for the This PC drive page; false for the scan results page.</summary>
     public bool ShowDrives
@@ -60,8 +69,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public bool CanViewResults => !IsScanning && _snapshot is { } scan && SelectedDrive is { } drive
         && string.Equals(drive.Root, scan.Volume.Root, StringComparison.OrdinalIgnoreCase);
     public string ResultsTitle => (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
-    public string ScanButtonText => SelectedDrive is { } drive ? $"Scan {drive.DisplayName}" : "Scan drive";
-    public string ScanHint => IsAnalyzing ? "Wait for the Copilot summary to finish, or cancel it, before scanning again."
+    public string ScanHint => IsAnalyzing ? "Starts a new read-only scan. The running Copilot summary is cancelled first."
         : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
     public string TotalFreeText => Drives.Count == 0 ? "No drives ready" : ByteSize.Format(Drives.Sum(d => d.FreeBytes));
     public string TotalCapacityText => Drives.Count == 0 ? ""
@@ -95,22 +103,29 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string AutoSummaryDescription => AutoSummarize
         ? "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
         : "Automatic sharing is off. Use Review & summarize to preview a message before sending.";
+    /// <summary>The user's preference. Fast scanning applies only when elevated and the drive is a whole local NTFS volume.</summary>
+    public bool PreferFastMode
+    {
+        get => _preferFastMode && _isElevated;
+        set { _preferFastMode = value; Notify(); Notify(nameof(FastMode)); Notify(nameof(FastModeReadiness)); }
+    }
     public bool FastMode
     {
-        get => _fastMode;
-        set { _fastMode = value && CanUseFastMode; Notify(); }
+        get => _preferFastMode && CanUseFastMode;
+        set { _preferFastMode = value; Notify(); Notify(nameof(PreferFastMode)); Notify(nameof(FastModeReadiness)); }
     }
-    public bool CanUseFastMode => _isElevated && SelectedDrive is { } drive && NtfsMftScanner.IsSupportedScope(drive, drive.Root);
-    public bool CanChooseFastMode => CanChooseDrive && CanUseFastMode;
-    public string FastModeReadiness => SelectedDrive is not { } drive ? "Select a drive to check fast MFT readiness."
-        : !NtfsMftScanner.IsSupportedScope(drive, drive.Root) ? "Fast MFT needs a local NTFS drive. Standard scanning is available."
-        : !_isElevated ? "Fast MFT needs administrator access. Continue in Standard mode, or use Permissions to restart elevated."
-        : "Fast MFT ready. Reads protected folder metadata; counts each file once, excluding reparse subtrees.";
+    public bool CanUseFastMode => _isElevated && SelectedDrive is { SupportsMft: true };
+    public bool CanChooseFastMode => CanChooseDrive && _isElevated;
+    public bool ShowAdminBanner => !_isElevated && Drives.Any(d => d.SupportsMft);
+    public string FastModeReadiness => !_isElevated ? "Needs administrator access. Until then, drives are scanned in Standard mode."
+        : _preferFastMode ? "Used for local NTFS drives; other drives use Standard mode. Reads protected folder metadata."
+        : "Off. All drives are scanned in Standard mode.";
     public bool IsScanning { get => _isScanning; private set { _isScanning = value; NotifyState(); } }
     public bool IsAnalyzing { get => _isAnalyzing; private set { _isAnalyzing = value; NotifyState(); } }
     public bool CanChooseDrive => !IsScanning && !_isRefreshing;
-    public bool CanScan => CanChooseDrive && !IsAnalyzing && SelectedDrive is not null;
-    public bool CanAnalyze => CanScan && HasSnapshot;
+    // Starting a scan cancels a running summary, so analysis does not block scanning.
+    public bool CanScan => CanChooseDrive && SelectedDrive is not null;
+    public bool CanAnalyze => CanChooseDrive && !IsAnalyzing && HasSnapshot;
     public bool HasSnapshot => _snapshot is not null;
     public bool CanGoUp => _currentFolder?.Parent is not null;
     public string CurrentPath => _currentFolder?.Path ?? "Your drive, at a glance";
@@ -124,6 +139,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string ScanStatus { get => _scanStatus; private set { _scanStatus = value; Notify(); } }
     public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); } }
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
+    /// <summary>Warnings about the scan shown on the results page only.</summary>
+    public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
     public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); } }
     public string Search
@@ -139,7 +156,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             if (_selectedDrive == value) return;
             _selectedDrive = value;
-            FastMode = CanUseFastMode;
             // Browsing drive cards keeps the latest results; only starting a new scan replaces them.
             Notify(nameof(SelectedDrive));
             NotifyState();
@@ -154,9 +170,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         InitializeComponent();
         DriveView = CollectionViewSource.GetDefaultView(Drives);
         DriveView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(VolumeInfo.FileSystem)));
+        DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.FileSystemOrder), ListSortDirection.Ascending));
         DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.FileSystem), ListSortDirection.Ascending));
         DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.Root), ListSortDirection.Ascending));
-        Drives.CollectionChanged += (_, _) => { Notify(nameof(TotalFreeText)); Notify(nameof(TotalCapacityText)); Notify(nameof(DriveColumns)); };
+        Drives.CollectionChanged += (_, _) =>
+        {
+            foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
+        };
+        FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
         DataContext = this;
         Map.FolderClicked += Navigate;
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
@@ -171,8 +192,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastModeReadiness),
-            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanButtonText), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary) }) Notify(name);
+        foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
+            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps) }) Notify(name);
     }
 
     private void ClearSnapshot()
@@ -183,6 +204,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Rows = [];
         Notify(nameof(Rows));
         Map.SetTiles([]);
+        _conversation = "";
+        _conversationPayload = null;
+        FollowUps.Clear();
+        ScanNotice = "";
         AnalysisText = Introduction;
         AnalysisStatus = "No summary sent yet.";
         NotifyState();
@@ -228,30 +253,40 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshDrivesAsync();
 
-    private async void Scan_Click(object sender, RoutedEventArgs e)
+    private async void Scan_Click(object sender, RoutedEventArgs e) => await StartScanAsync();
+
+    internal async Task StartScanAsync()
     {
         if (!CanScan || SelectedDrive is not { } selected) return;
-        bool summarizeAfterScan = AutoSummarize;
+        bool summarizeAfterScan = AutoSummarize, fast = FastMode;
         ScanSnapshot? completed = null;
-        ClearSnapshot();
-        Notice = "";
-        IsScanning = true;
-        ShowDrives = false;
-        ScanStatus = "Reading your drive...";
-        ScanDetail = FastMode ? "Reading raw NTFS MFT records in large batches. No directory traversal or USN journal is required."
-            : "Enumerating folder metadata. Progress is indeterminate because the file count is not known in advance.";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _scanCancellation = cts;
+        // Claim the scan slot before awaiting anything, so repeated clicks cannot start parallel scans.
+        IsScanning = true;
+        ShowDrives = false;
         try
         {
+            if (IsAnalyzing)
+            {
+                // A new scan supersedes the previous scan's summary.
+                ScanStatus = "Stopping the previous Copilot summary...";
+                _analysisCancellation?.Cancel();
+                await _analysisTask;
+            }
+            ClearSnapshot();
+            ScanStatus = "Reading your drive...";
+            ScanDetail = fast ? "Reading raw NTFS MFT records in large batches. No directory traversal or USN journal is required."
+                : "Enumerating folder metadata. Progress is indeterminate because the file count is not known in advance.";
+            cts.Token.ThrowIfCancellationRequested();
             var progress = new Progress<ScanProgress>(p =>
             {
                 if (!ReferenceEquals(_scanCancellation, cts) || !IsScanning || cts.IsCancellationRequested) return;
-                ScanStatus = $"{p.Phase}  /  {p.Folders:N0} folders  /  {p.Files:N0} files";
-                ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed  /  {p.ReparseSkipped:N0} reparse records skipped  /  {p.Errors:N0} errors";
+                ScanStatus = $"{p.Phase}  /  {Count(p.Folders, "folder")}  /  {Count(p.Files, "file")}";
+                ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
             });
             var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
-            var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, FastMode, progress, cts.Token);
+            var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
             var children = await Task.Run(() => snapshot.Folders.Where(f => f.Parent is not null)
                 .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray()), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
@@ -267,14 +302,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             or System.Security.SecurityException or PlatformNotSupportedException)
         {
             ScanStatus = "The drive could not be scanned.";
-            ScanDetail = FastMode ? "Fast MFT scan did not complete. Choose Standard mode to scan with normal filesystem access; no automatic fallback was performed."
+            ScanDetail = fast ? "Fast MFT scan did not complete. Turn off Fast NTFS MFT scan on This PC to scan with normal filesystem access; no automatic fallback was performed."
                 : "Reconnect or unlock the drive, check permissions, and retry.";
-            Notice = ex.Message;
+            ScanNotice = ex.Message;
         }
         finally { _scanCancellation = null; IsScanning = false; }
         if (completed is not null && !cts.IsCancellationRequested)
             await SummarizeCompletedScanAsync(completed, summarizeAfterScan);
     }
+
+    private static string Count(long count, string singular, string? plural = null) => $"{count:N0} {(count == 1 ? singular : plural ?? singular + "s")}";
 
     internal async Task SummarizeCompletedScanAsync(ScanSnapshot snapshot, bool automaticallySummarize)
     {
@@ -302,8 +339,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _children = children;
         Navigate(snapshot.Root);
         ScanStatus = $"Scan complete in {snapshot.Elapsed.TotalSeconds:0.0}s  /  {ByteSize.Format(snapshot.Root.RecursiveBytes)} found";
-        ScanDetail = $"{snapshot.Method}  /  {snapshot.Folders.Count:N0} folders  /  {snapshot.Root.FileCount:N0} files  /  {snapshot.ReparseSkipped:N0} reparse records skipped  /  {snapshot.HardLinkAliasesSkipped:N0} hard-link aliases excluded  /  {snapshot.ErrorCount:N0} errors";
-        if (snapshot.ErrorCount > 0) Notice = "This scan is incomplete: some areas or metadata could not be read. Open Skipped areas for details. Retry the scan or choose Standard mode.";
+        ScanDetail = $"{snapshot.Method}  /  {Count(snapshot.Folders.Count, "folder")}  /  {Count(snapshot.Root.FileCount, "file")}  /  {Count(snapshot.ReparseSkipped, "reparse record")} skipped  /  {Count(snapshot.HardLinkAliasesSkipped, "hard-link alias", "hard-link aliases")} excluded  /  {Count(snapshot.ErrorCount, "error")}";
+        if (snapshot.ErrorCount > 0) ScanNotice = "This scan is incomplete: some areas or metadata could not be read. Open Skipped areas for details, or scan again.";
     }
 
     internal void Navigate(FolderEntry folder)
@@ -356,20 +393,26 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private static readonly string? SystemRoot = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
 
-    internal static VolumeInfo Describe(DriveInfo drive) => new(drive.Name, drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.TotalFreeSpace)
+    internal static VolumeInfo Describe(DriveInfo drive)
     {
-        IsLocal = drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram,
-        IsSystem = string.Equals(drive.Name, SystemRoot, StringComparison.OrdinalIgnoreCase),
-        Kind = drive.DriveType switch
+        var (media, devDrive) = DriveProbe.Probe(drive.Name, drive.DriveType);
+        return new(drive.Name, drive.VolumeLabel, drive.DriveFormat, drive.TotalSize, drive.TotalFreeSpace)
         {
-            DriveType.Fixed => "Local disk",
-            DriveType.Removable => "Removable drive",
-            DriveType.Network => "Network drive",
-            DriveType.Ram => "RAM disk",
-            DriveType.CDRom => "Optical drive",
-            _ => "Drive"
-        }
-    };
+            IsLocal = drive.DriveType is DriveType.Fixed or DriveType.Removable or DriveType.Ram,
+            IsSystem = string.Equals(drive.Name, SystemRoot, StringComparison.OrdinalIgnoreCase),
+            Media = media,
+            IsDevDrive = devDrive,
+            Kind = drive.DriveType switch
+            {
+                DriveType.Fixed => "Local disk",
+                DriveType.Removable => "Removable drive",
+                DriveType.Network => "Network drive",
+                DriveType.Ram => "RAM disk",
+                DriveType.CDRom => "Optical drive",
+                _ => "Drive"
+            }
+        };
+    }
 
     private void RefreshRows()
     {
@@ -420,21 +463,47 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved));
     }
 
-    /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
-    private async Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare)
+    private async void FollowUp_Click(object sender, RoutedEventArgs e)
     {
-        if (_analysisCancellation is not null) return;
+        if ((sender as FrameworkElement)?.DataContext is string question) await AskFollowUpAsync(question);
+    }
+
+    /// <summary>Asks a suggested follow-up. It resends only the snapshot the conversation already shared, plus the question.</summary>
+    internal Task AskFollowUpAsync(string question)
+    {
+        if (_conversationPayload is not { } basis || !CanAnalyze) return Task.CompletedTask;
+        string earlier = _conversation;
+        return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question);
+    }
+
+    /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
+    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null)
+    {
+        if (_analysisCancellation is not null) return Task.CompletedTask;
+        return _analysisTask = RunAnalysisCoreAsync(prepare, question);
+    }
+
+    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question)
+    {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         cts.CancelAfter(TimeSpan.FromMinutes(3));
         _analysisCancellation = cts;
         IsAnalyzing = true;
-        AnalysisStatus = "Preparing the folder summary...";
+        var previousFollowUps = FollowUps.ToArray();
+        FollowUps.Clear();
+        // A follow-up keeps the conversation above it; a new summary starts a fresh conversation.
+        string prefix = question is null ? "" : $"{_conversation}\n\n---\n\n**You asked:** {question}\n\n";
+        AnalysisStatus = question is null ? "Preparing the folder summary..." : "Asking Copilot...";
         _pendingAnalysis = null;
-        bool sent = false;
+        bool sent = false, answered = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         timer.Tick += (_, _) =>
         {
-            if (_pendingAnalysis is { } text) { AnalysisText = text; _pendingAnalysis = null; AnalysisStatus = "Receiving guidance... You can cancel at any time."; }
+            if (_pendingAnalysis is not { } text) return;
+            // Follow-up suggestions become buttons, so their section is hidden from the streamed text.
+            AnalysisText = prefix + CopilotResponse.SplitFollowUps(text).Body;
+            _pendingAnalysis = null;
+            AnalysisStatus = "Receiving guidance... You can cancel at any time.";
         };
         try
         {
@@ -445,24 +514,32 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 AnalysisStatus = "Automatic summary skipped. Nothing was sent.";
                 return;
             }
-            AnalysisText = "";
-            AnalysisStatus = $"Summarizing {approved.FolderCount} folders with Copilot...";
+            AnalysisText = prefix;
+            AnalysisStatus = question is null ? $"Summarizing {approved.FolderCount} folders with Copilot..." : "Asking Copilot...";
             timer.Start();
             var progress = new Progress<string>(text =>
             {
                 if (ReferenceEquals(_analysisCancellation, cts) && !cts.IsCancellationRequested) _pendingAnalysis = text;
             });
             sent = true;
-            AnalysisText = await _analyze(approved, progress, cts.Token);
-            AnalysisStatus = $"Based on the scan's top {approved.FolderCount} folders. AI-generated; verify before cleaning.";
+            var (body, questions) = CopilotResponse.SplitFollowUps(await _analyze(approved, progress, cts.Token));
+            timer.Stop();
+            _conversation = prefix + body;
+            if (question is null) _conversationPayload = approved;
+            AnalysisText = _conversation;
+            foreach (var suggestion in questions) FollowUps.Add(suggestion);
+            answered = true;
+            AnalysisStatus = question is null
+                ? $"Based on the scan's top {approved.FolderCount} folders. AI-generated; verify before cleaning."
+                : "Answered from the same folder summary. AI-generated; verify before cleaning.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !sent)
         {
-            AnalysisStatus = "Summary cancelled. Nothing was sent.";
+            AnalysisStatus = question is null ? "Summary cancelled. Nothing was sent." : "Question cancelled. Nothing was sent.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            if (_pendingAnalysis is { } partial) AnalysisText = partial;
+            if (_pendingAnalysis is { } partial) AnalysisText = prefix + CopilotResponse.SplitFollowUps(partial).Body;
             AnalysisStatus = "Analysis stopped (cancelled or timed out). Any partial advice is incomplete. Sent data cannot be recalled.";
         }
         catch (OperationCanceledException)
@@ -474,13 +551,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             or UnauthorizedAccessException or System.Text.Json.JsonException or AggregateException)
         {
             AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
-            AnalysisText = $"## Summary unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **Review & summarize** to preview a fresh message and retry. Disk browsing is still available.";
+            AnalysisText = question is null
+                ? $"## Summary unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **Review & summarize** to preview a fresh message and retry. Disk browsing is still available."
+                : $"{prefix}**Copilot could not answer.** {ex.Message}";
         }
         finally
         {
             timer.Stop();
             _pendingAnalysis = null;
             _analysisCancellation = null;
+            // A failed or cancelled follow-up keeps the earlier suggestions so another can be tried.
+            if (!answered && question is not null && FollowUps.Count == 0)
+                foreach (var suggestion in previousFollowUps) FollowUps.Add(suggestion);
             IsAnalyzing = false;
         }
     }
@@ -494,7 +576,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
         "When Summarize automatically after scanning is enabled, completing a scan sends up to 100 folders with recursive/direct sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root is excluded.\n\n" +
-        "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
+        "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
@@ -542,7 +624,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             Text = content, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
             VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto, Margin = new Thickness(20)
         };
-        new Window { Owner = this, Title = "Skipped & inaccessible areas", Width = 760, Height = 580, Content = text, WindowStartupLocation = WindowStartupLocation.CenterOwner }.ShowDialog();
+        var dialog = new Window { Owner = this, Title = "Skipped & inaccessible areas", Width = 760, Height = 580, Content = text, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        dialog.SetResourceReference(BackgroundProperty, "BackgroundBrush");
+        dialog.SourceInitialized += (_, _) => NativeWindow.ApplyTheme(dialog, IsLightTheme);
+        dialog.ShowDialog();
     }
 
     private void CopilotHelp_Click(object sender, RoutedEventArgs e)
@@ -559,28 +644,41 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
-    private void ViewResults_Click(object sender, RoutedEventArgs e) { if (CanViewResults) ShowDrives = false; }
 
-    private void OpenSelectedDrive(object sender, RoutedEventArgs e)
+    /// <summary>Opens a drive like File Explorer: shows its latest results, or scans it right away.</summary>
+    internal void OpenDrive(VolumeInfo drive)
     {
+        if (!CanChooseDrive) return;
+        SelectedDrive = drive;
         if (CanViewResults) ShowDrives = false;
-        else if (CanScan) Scan_Click(sender, e);
+        else if (CanScan) Scan_Click(this, new RoutedEventArgs());
     }
 
-    private void DrivePicker_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private static bool IsInsideButton(object source)
     {
-        for (var source = e.OriginalSource as DependencyObject; source is not null;
-             source = source is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(source) : LogicalTreeHelper.GetParent(source))
-        {
-            if (source is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.ScrollBar) return;
-            if (source is System.Windows.Controls.ListBoxItem) { OpenSelectedDrive(sender, e); e.Handled = true; return; }
-        }
+        for (var node = source as DependencyObject; node is not null and not System.Windows.Controls.ListBoxItem;
+             node = node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (node is System.Windows.Controls.Primitives.ButtonBase) return true;
+        return false;
+    }
+
+    private void DriveCard_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        => _pressedDrive = IsInsideButton(e.OriginalSource) ? null : (sender as FrameworkElement)?.DataContext as VolumeInfo;
+
+    private void DriveCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        // A click is a press and release on the same card, outside its Properties button.
+        var pressed = _pressedDrive;
+        _pressedDrive = null;
+        if ((sender as FrameworkElement)?.DataContext is VolumeInfo drive && ReferenceEquals(drive, pressed) && !IsInsideButton(e.OriginalSource))
+            OpenDrive(drive);
     }
 
     private void DrivePicker_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || e.OriginalSource is not System.Windows.Controls.ListBoxItem) return;
-        OpenSelectedDrive(sender, e);
+        // Arrow keys only move the selection; Enter opens the drive.
+        if (e.Key != Key.Enter || e.OriginalSource is not System.Windows.Controls.ListBoxItem { DataContext: VolumeInfo drive }) return;
+        OpenDrive(drive);
         e.Handled = true;
     }
 
@@ -596,6 +694,97 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SHObjectProperties(nint hwnd, uint shopObjectType, string objectName, string? propertyPage);
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        // WindowChrome attaches its own message hook here; hooks added later run first.
+        base.OnSourceInitialized(e);
+        if (PresentationSource.FromVisual(this) is HwndSource source)
+        {
+            source.AddHook(WndProc);
+            NativeWindow.ApplyTheme(source.Handle, IsLightTheme);
+        }
+        UpdateMaximizedFrame();
+    }
+
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        Notify(nameof(MaximizeGlyph));
+        Notify(nameof(MaximizeLabel));
+        UpdateMaximizedFrame();
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        UpdateMaximizedFrame();
+    }
+
+    /// <summary>A maximized custom-chrome window overhangs the monitor by its resize frame; inset the content by that amount.</summary>
+    private void UpdateMaximizedFrame()
+    {
+        if (WindowState != WindowState.Maximized) { WindowRoot.Margin = new Thickness(0); return; }
+        var dpi = VisualTreeHelper.GetDpi(this);
+        WindowRoot.Margin = new Thickness(NativeWindow.FrameThickness((uint)Math.Round(96 * dpi.DpiScaleX)) / dpi.DpiScaleX);
+    }
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        const int WmNcHitTest = 0x0084, WmNcLButtonDown = 0x00A1, WmNcLButtonUp = 0x00A2, WmNcMouseLeave = 0x02A2, HtMaxButton = 9;
+        switch (msg)
+        {
+            case WmNcHitTest:
+                // Reporting the maximize button lets Windows 11 show Snap Layouts when hovering it.
+                bool over = IsOverMaximizeButton(lParam);
+                SetMaximizeHighlight(over ? "CaptionHoverBrush" : null);
+                if (!over) break;
+                handled = true;
+                return HtMaxButton;
+            case WmNcMouseLeave:
+                SetMaximizeHighlight(null);
+                break;
+            case WmNcLButtonDown when wParam == HtMaxButton:
+                SetMaximizeHighlight("CaptionPressedBrush");
+                handled = true;
+                break;
+            case WmNcLButtonUp when wParam == HtMaxButton:
+                SetMaximizeHighlight(null);
+                ToggleMaximize();
+                handled = true;
+                break;
+        }
+        return 0;
+    }
+
+    private bool IsOverMaximizeButton(nint lParam)
+    {
+        if (!MaximizeButton.IsVisible) return false;
+        int value = unchecked((int)(long)lParam);
+        try
+        {
+            var point = MaximizeButton.PointFromScreen(new Point((short)(value & 0xFFFF), (short)((value >> 16) & 0xFFFF)));
+            return point.X >= 0 && point.Y >= 0 && point.X < MaximizeButton.ActualWidth && point.Y < MaximizeButton.ActualHeight;
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    // Mouse input over the maximize button goes to the non-client area, so WPF hover states must be set manually.
+    private void SetMaximizeHighlight(string? brushKey)
+    {
+        if (brushKey is null) MaximizeButton.ClearValue(BackgroundProperty);
+        else MaximizeButton.SetResourceReference(BackgroundProperty, brushKey);
+    }
+
+    private void ToggleMaximize()
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+    private void Maximize_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+    private void Close_Click(object sender, RoutedEventArgs e) => SystemCommands.CloseWindow(this);
 
     private void ShowInfo(string title, string message) => MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
 }

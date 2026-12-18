@@ -1,5 +1,7 @@
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -7,6 +9,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Documents;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using DiskVibe.Core;
 using GitHub.Copilot.Rpc;
@@ -47,6 +50,12 @@ public sealed class NativeUiTests
                         ## Verify before cleaning
 
                         Confirm that files are no longer needed.
+
+                        ## Follow-up questions
+
+                        - What is stored in `Cache`?
+                        - How can I safely clean up build artifacts?
+                        - Which folders should I review first?
                         """;
                     var sent = new List<AnalysisPayload>();
                     bool waitForCancellation = false;
@@ -67,9 +76,10 @@ public sealed class NativeUiTests
                     string otherRoot = snapshot.Volume.Root.StartsWith("Q", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
                     var refs = new VolumeInfo(otherRoot, "ReFS", "ReFS", 1000, 145);
                     main.SelectedDrive = refs;
+                    bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
                     main.FastMode = true;
                     Assert.False(main.FastMode);
-                    Assert.False(main.CanChooseFastMode);
+                    Assert.Equal(elevated, main.CanChooseFastMode);
                     Assert.Contains("Standard", main.FastModeReadiness);
                     main.SelectedDrive = new(@"C:\", "Mapped network drive", "NTFS", 1000, 500) { IsLocal = false };
                     Assert.False(main.CanUseFastMode);
@@ -81,6 +91,8 @@ public sealed class NativeUiTests
                     Assert.True(refs.IsLowSpace);
                     Assert.Equal("14% free", refs.FreePercentText);
                     Assert.False(snapshot.Volume.IsLowSpace);
+                    // The administrator bar appears only when fast scanning is possible but not yet available.
+                    Assert.Equal(!elevated, main.ShowAdminBanner);
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -120,7 +132,8 @@ public sealed class NativeUiTests
                     Assert.True(main.HasSnapshot);
                     Assert.False(main.CanViewResults);
                     main.SelectedDrive = snapshot.Volume;
-                    FindButton(main, "View results").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    // Opening an already scanned drive shows its results instead of rescanning.
+                    main.OpenDrive(snapshot.Volume);
                     Assert.False(main.ShowDrives);
                     Assert.Equal(snapshot.Volume.DisplayName, main.ResultsTitle);
                     main.Navigate(Assert.Single(main.Rows).Folder);
@@ -141,7 +154,7 @@ public sealed class NativeUiTests
                         var completed = snapshot with { ErrorCount = 1 };
                         main.PresentSnapshot(completed, snapshot.Folders.Where(f => f.Parent is not null)
                             .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
-                        string notice = main.Notice;
+                        Assert.Contains("incomplete", main.ScanNotice);
                         main.AutoSummarize = false;
                         await main.SummarizeCompletedScanAsync(completed, true);
                         Assert.Empty(sent);
@@ -157,17 +170,33 @@ public sealed class NativeUiTests
                         Assert.DoesNotContain("private-name", payload.Prompt);
                         using var json = JsonDocument.Parse(payload.SnapshotJson);
                         Assert.False(json.RootElement.GetProperty("rootIncluded").GetBoolean());
-                        Assert.Equal(summary, main.AnalysisText);
-                        Assert.Equal(notice, main.Notice);
+                        var (body, suggestions) = CopilotResponse.SplitFollowUps(summary);
+                        Assert.Equal(body, main.AnalysisText);
+                        Assert.Equal(suggestions, main.FollowUps);
+                        Assert.Equal(3, main.FollowUps.Count);
+                        Assert.True(main.ShowFollowUps);
+                        Assert.Contains("incomplete", main.ScanNotice);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("top 100", main.AnalysisStatus);
                         var view = (MarkdownView)main.FindName("SummaryView");
                         Assert.DoesNotContain("##", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
-                        Assert.Contains(view.Document.Blocks.OfType<Paragraph>(), p => p.FontSize == 18);
+                        Assert.DoesNotContain("Follow-up questions", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
+                        Assert.Contains(view.Document.Blocks.OfType<Paragraph>(), p => p.FontSize == 15.5);
                         VerifyThemeSwitch(main, completed, view);
 
+                        // A follow-up resends exactly the snapshot already shared, plus the question and earlier answer.
+                        string question = main.FollowUps[1];
+                        await main.AskFollowUpAsync(question);
+                        Assert.Equal(2, sent.Count);
+                        Assert.Equal(sent[0].SnapshotJson, sent[1].SnapshotJson);
+                        Assert.Contains(question, sent[1].Prompt);
+                        Assert.Contains("EARLIER ANSWER", sent[1].Prompt);
+                        Assert.StartsWith(body, main.AnalysisText);
+                        Assert.Contains($"**You asked:** {question}", main.AnalysisText);
+                        Assert.Equal(3, main.FollowUps.Count);
+
                         await main.SummarizeCompletedScanAsync(completed, true);
-                        Assert.Single(sent);
+                        Assert.Equal(2, sent.Count);
                         var optedOut = completed with { CapturedAt = completed.CapturedAt.AddSeconds(2) };
                         main.PresentSnapshot(optedOut, snapshot.Folders.Where(f => f.Parent is not null)
                             .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
@@ -177,7 +206,7 @@ public sealed class NativeUiTests
                         Assert.False(main.CanAnalyze);
                         main.AutoSummarize = false;
                         await preparing;
-                        Assert.Single(sent);
+                        Assert.Equal(2, sent.Count);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("Nothing was sent", main.AnalysisStatus);
                         main.AutoSummarize = true;
@@ -191,7 +220,7 @@ public sealed class NativeUiTests
                         Assert.True(main.IsAnalyzing);
                         FindButton(main, "Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await running;
-                        Assert.Equal(2, sent.Count);
+                        Assert.Equal(3, sent.Count);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("incomplete", main.AnalysisStatus);
                     });
@@ -224,7 +253,7 @@ public sealed class NativeUiTests
                     Assert.True(main.CanAnalyze);
                     main.Close();
                     RunWithDispatcher(() => main.SummarizeCompletedScanAsync(last, true));
-                    Assert.Equal(2, sent.Count);
+                    Assert.Equal(3, sent.Count);
                     app.Shutdown();
                     finished.TrySetResult();
                 }
@@ -267,7 +296,7 @@ public sealed class NativeUiTests
         Assert.DoesNotContain("# Heading", plain);
         Assert.DoesNotContain("**Important**", plain);
         Assert.Contains("image alt", plain);
-        Assert.Contains(document.Blocks.OfType<Paragraph>(), p => p.FontSize == 22);
+        Assert.Contains(document.Blocks.OfType<Paragraph>(), p => p.FontSize == 19);
         Assert.Single(document.Blocks.OfType<System.Windows.Documents.List>());
         Assert.Single(document.Blocks.OfType<System.Windows.Documents.Table>());
         var elements = Descendants(document).ToArray();
@@ -276,6 +305,30 @@ public sealed class NativeUiTests
         var nested = MarkdownView.CreateDocument(string.Concat(Enumerable.Repeat("> ", 130)) + "deep");
         Assert.EndsWith("deep", new TextRange(nested.ContentStart, nested.ContentEnd).Text.TrimEnd());
     }
+
+    private static void VerifyCaptionButtons(MainWindow main)
+    {
+        // Windows 11 shows Snap Layouts only when the maximize button reports HTMAXBUTTON from WM_NCHITTEST.
+        var maximize = (Button)main.FindName("MaximizeButton");
+        var center = maximize.PointToScreen(new Point(maximize.ActualWidth / 2, maximize.ActualHeight / 2));
+        nint lParam = ((int)Math.Round(center.Y) << 16) | ((int)Math.Round(center.X) & 0xFFFF);
+        Assert.Equal(9, (int)SendMessage(new WindowInteropHelper(main).Handle, 0x0084, 0, lParam));
+        maximize.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpMessages();
+        Assert.Equal(WindowState.Maximized, main.WindowState);
+        Assert.Equal("Restore", main.MaximizeLabel);
+        Assert.True(((Grid)main.FindName("WindowRoot")).Margin.Left > 0, "Maximized content must be inset from the off-screen frame.");
+        maximize.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpMessages();
+        Assert.Equal(WindowState.Normal, main.WindowState);
+        Assert.Equal(0, ((Grid)main.FindName("WindowRoot")).Margin.Left);
+    }
+
+    // SystemCommands posts WM_SYSCOMMAND; let the message loop process it.
+    private static void PumpMessages() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hwnd, int msg, nint wParam, nint lParam);
 
     private static void VerifyThemeSwitch(MainWindow main, ScanSnapshot snapshot, MarkdownView view)
     {
@@ -288,7 +341,9 @@ public sealed class NativeUiTests
         main.UpdateLayout();
         Assert.False(toggle.IsChecked);
         Assert.Equal("Switch to light mode", System.Windows.Automation.AutomationProperties.GetName(toggle));
-        Assert.True(toggle.TransformToAncestor(main).Transform(new Point()).X > main.ActualWidth - 100);
+        var origin = toggle.TransformToAncestor(main).Transform(new Point());
+        Assert.True(origin.X > main.ActualWidth - 260 && origin.Y < 48, "The theme switch belongs in the top-right title bar.");
+        VerifyCaptionButtons(main);
         var path = main.CurrentPath;
         toggle.IsChecked = true;
         main.UpdateLayout();

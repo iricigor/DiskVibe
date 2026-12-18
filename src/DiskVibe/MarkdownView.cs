@@ -57,7 +57,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
     {
         var document = new FlowDocument
         {
-            FontFamily = new FontFamily("Segoe UI"), FontSize = 14, TextAlignment = TextAlignment.Left,
+            FontFamily = new FontFamily("Segoe UI"), FontSize = 13.5, TextAlignment = TextAlignment.Left,
             PagePadding = new Thickness(0, 0, 12, 0), ColumnWidth = double.PositiveInfinity,
             IsHyphenationEnabled = false
         };
@@ -70,7 +70,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         {
             // Markdig rejects pathologically nested input; show the response verbatim instead of failing.
             document.Blocks.Clear();
-            document.Blocks.Add(new Paragraph(new Run(markdown)) { Margin = new Thickness(0), LineHeight = 22 });
+            document.Blocks.Add(new Paragraph(new Run(markdown)) { Margin = new Thickness(0), LineHeight = 19 });
         }
         return document;
     }
@@ -83,10 +83,10 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
             {
                 case HeadingBlock heading:
                     var title = Paragraph(heading.Inline);
-                    title.FontSize = heading.Level switch { 1 => 22, 2 => 18, _ => 15 };
+                    title.FontSize = heading.Level switch { 1 => 19, 2 => 15.5, _ => 14 };
                     title.FontWeight = FontWeights.SemiBold;
-                    title.LineHeight = title.FontSize * 1.4;
-                    title.Margin = new Thickness(0, target.Count == 0 ? 0 : 20, 0, 8);
+                    title.LineHeight = title.FontSize * 1.3;
+                    title.Margin = new Thickness(0, target.Count == 0 ? 0 : 12, 0, 3);
                     target.Add(title);
                     break;
                 case ParagraphBlock paragraph:
@@ -96,14 +96,16 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     var bullets = new System.Windows.Documents.List
                     {
                         MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
-                        Margin = new Thickness(0, 0, 0, 12), Padding = new Thickness(20, 0, 0, 0), MarkerOffset = 6
+                        Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(18, 0, 0, 0), MarkerOffset = 6
                     };
                     if (list.IsOrdered && int.TryParse(list.OrderedStart, out int start) && start > 0)
                         bullets.StartIndex = start;
                     foreach (var item in list.OfType<ListItemBlock>())
                     {
-                        var listItem = new ListItem { Margin = new Thickness(0, 0, 0, 6) };
+                        var listItem = new ListItem { Margin = new Thickness(0, 0, 0, 3) };
                         AppendBlocks(listItem.Blocks, item);
+                        // Tight lists: paragraphs inside items should not add their own spacing.
+                        foreach (var inner in listItem.Blocks.OfType<Paragraph>()) inner.Margin = new Thickness(0);
                         bullets.ListItems.Add(listItem);
                     }
                     target.Add(bullets);
@@ -112,7 +114,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     var codeParagraph = new Paragraph(new Run(code.Lines.ToString()))
                     {
                         FontFamily = new FontFamily("Consolas"), FontSize = 12,
-                        Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 12), LineHeight = 19
+                        Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 6), LineHeight = 17
                     };
                     codeParagraph.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
                     codeParagraph.SetResourceReference(TextElement.BackgroundProperty, "CodeBackgroundBrush");
@@ -122,19 +124,19 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     target.Add(RenderTable(table));
                     break;
                 case QuoteBlock quote:
-                    var section = new Section { Margin = new Thickness(12, 0, 0, 12) };
+                    var section = new Section { Margin = new Thickness(10, 0, 0, 6) };
                     section.SetResourceReference(TextElement.ForegroundProperty, "MutedBrush");
                     AppendBlocks(section.Blocks, quote);
                     target.Add(section);
                     break;
                 case ThematicBreakBlock:
-                    var rule = new Paragraph { BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 4, 0, 16) };
+                    var rule = new Paragraph { BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 2, 0, 8) };
                     rule.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
                     target.Add(rule);
                     break;
                 case HtmlBlock html:
                     // Treat all model output as text. Never interpret HTML or load its referenced assets.
-                    target.Add(new Paragraph(new Run(html.Lines.ToString())) { Margin = new Thickness(0, 0, 0, 12), LineHeight = 22 });
+                    target.Add(new Paragraph(new Run(html.Lines.ToString())) { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 });
                     break;
                 case ContainerBlock container:
                     AppendBlocks(target, container);
@@ -145,7 +147,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
 
     private static Paragraph Paragraph(ContainerInline? source)
     {
-        var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 12), LineHeight = 22 };
+        var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 };
         if (source is not null) AppendInlines(paragraph.Inlines, source);
         return paragraph;
     }

@@ -15,5 +15,6 @@ public partial class App : Application
         };
         Resources.MergedDictionaries[0] = theme;
         IsLightTheme = light;
+        foreach (Window window in Windows) NativeWindow.ApplyTheme(window, light);
     }
 }

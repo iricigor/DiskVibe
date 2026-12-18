@@ -2,9 +2,13 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:DiskVibe"
-        Style="{StaticResource {x:Type Window}}"
+        Style="{StaticResource {x:Type Window}}" Icon="/DiskVibe;component/Assets/DiskVibe.ico"
         Title="DiskVibe - Disk space, made clear" Width="1400" Height="960"
         MinWidth="1100" MinHeight="760" WindowStartupLocation="CenterScreen">
+    <WindowChrome.WindowChrome>
+        <!-- The app header doubles as the title bar; a 1px glass edge keeps the native shadow and snapping. -->
+        <WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0,0,0,1" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="DriveUsageBar" TargetType="local:UsageBar">
             <Setter Property="Track" Value="{DynamicResource DriveTrackBrush}"/>
@@ -21,355 +25,402 @@
             </Style.Triggers>
         </Style>
     </Window.Resources>
-    <Grid Margin="24,18,24,16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+    <Grid x:Name="WindowRoot">
+        <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
-        <DockPanel Margin="0,0,0,18">
-            <ToggleButton x:Name="ThemeToggle" DockPanel.Dock="Right" Style="{StaticResource ThemeToggleStyle}" IsChecked="{Binding IsLightTheme}"
-                          Width="38" Height="38" VerticalAlignment="Center" ToolTip="{Binding ThemeAction}" AutomationProperties.Name="{Binding ThemeAction}">
-                <TextBlock Text="{Binding ThemeIcon}" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
-            </ToggleButton>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Background="{DynamicResource AccentBrush}" CornerRadius="8" Width="32" Height="32" Margin="0,0,12,0">
-                    <TextBlock Text="&#xE958;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource AccentForegroundBrush}" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
-                <TextBlock Text="DiskVibe" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <Border Width="1" Height="24" Background="{DynamicResource BorderBrush}" Margin="18,0,10,0"/>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenTrue}}">
-                    <TextBlock Text="This PC" FontSize="20" FontWeight="SemiBold"/>
-                    <TextBlock Text="•" FontSize="20" Foreground="{DynamicResource MutedBrush}" Margin="10,0"/>
-                    <TextBlock Text="Storage &amp; Drives" FontSize="20" FontWeight="SemiBold"/>
+        <Grid x:Name="TitleBar">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
+                <Image Source="/DiskVibe;component/Assets/DiskVibe.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality" VerticalAlignment="Center"/>
+                <TextBlock Text="DiskVibe" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <Border Width="1" Height="18" Background="{DynamicResource BorderBrush}" Margin="16,0,10,0" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenTrue}}">
+                    <TextBlock Text="This PC" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock Text="•" FontSize="14" Foreground="{DynamicResource MutedBrush}" Margin="8,0"/>
+                    <TextBlock Text="Storage &amp; Drives" FontSize="14" Foreground="{DynamicResource MutedBrush}"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenFalse}}">
                     <Button Style="{StaticResource BreadcrumbButton}" Click="BackToDrives_Click" IsEnabled="{Binding CanLeaveResults}"
-                            ToolTip="Back to all drives" AutomationProperties.Name="Back to This PC">
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Back to all drives" AutomationProperties.Name="Back to This PC">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Margin="0,2,10,0"/>
-                            <TextBlock Text="This PC" FontSize="20"/>
+                            <TextBlock Text="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                            <TextBlock Text="This PC" FontSize="14"/>
                         </StackPanel>
                     </Button>
-                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="6,3,10,0"/>
-                    <TextBlock Text="{Binding ResultsTitle}" FontSize="20" FontWeight="SemiBold" MaxWidth="520" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="4,2,8,0"/>
+                    <TextBlock Text="{Binding ResultsTitle}" FontSize="14" FontWeight="SemiBold" MaxWidth="520" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 </StackPanel>
             </StackPanel>
-        </DockPanel>
+            <ToggleButton x:Name="ThemeToggle" Grid.Column="1" Style="{StaticResource ThemeToggleStyle}" IsChecked="{Binding IsLightTheme}"
+                          Width="34" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True"
+                          ToolTip="{Binding ThemeAction}" AutomationProperties.Name="{Binding ThemeAction}">
+                <TextBlock Text="{Binding ThemeIcon}" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
+            </ToggleButton>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}" Content="&#xE921;" Click="Minimize_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize"/>
+                <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Content="{Binding MaximizeGlyph}" Click="Maximize_Click"
+                        ToolTip="{Binding MaximizeLabel}" AutomationProperties.Name="{Binding MaximizeLabel}"/>
+                <Button x:Name="CloseButton" Style="{StaticResource CloseCaptionButton}" Content="&#xE8BB;" Click="Close_Click" ToolTip="Close" AutomationProperties.Name="Close"/>
+            </StackPanel>
+        </Grid>
 
-        <Border Grid.Row="1" Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,14">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Visibility" Value="Visible"/>
-                    <Style.Triggers><DataTrigger Binding="{Binding Notice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                </Style>
-            </Border.Style>
-            <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
-        </Border>
-
-        <Grid Grid.Row="2" x:Name="DrivesPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenTrue}}">
+        <Grid Grid.Row="1" Margin="24,6,24,16">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,16" Margin="0,0,0,20">
-                <DockPanel>
-                    <Button DockPanel.Dock="Right" Click="Refresh_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" AutomationProperties.Name="Refresh drives">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <TextBlock Text="Refresh"/>
-                        </StackPanel>
-                    </Button>
-                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                        <Run Text="{Binding TotalFreeText, Mode=OneWay}" FontSize="30" FontWeight="SemiBold"/>
-                        <Run Text="{Binding TotalCapacityText, Mode=OneWay}" FontSize="17" Foreground="{DynamicResource MutedBrush}"/>
-                    </TextBlock>
-                </DockPanel>
+
+            <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,14">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Visible"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding Notice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding Notice}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
             </Border>
 
-            <ListBox Grid.Row="1" x:Name="DrivePicker" ItemsSource="{Binding DriveView}" SelectedItem="{Binding SelectedDrive}"
-                     IsEnabled="{Binding CanChooseDrive}" Background="Transparent" Foreground="{DynamicResource ForegroundBrush}" BorderThickness="0"
-                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
-                     MouseDoubleClick="DrivePicker_MouseDoubleClick" KeyDown="DrivePicker_KeyDown"
-                     AutomationProperties.Name="Drives grouped by file system. Press Enter or double-click to open a drive.">
-                <ListBox.Template>
-                    <ControlTemplate TargetType="ListBox">
-                        <ScrollViewer Background="Transparent" Focusable="False" Padding="0,0,6,0"
-                                      HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
-                                      VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
-                                      CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
-                            <ItemsPresenter/>
-                        </ScrollViewer>
-                    </ControlTemplate>
-                </ListBox.Template>
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <local:CardPanel MinItemWidth="380" Spacing="16" MaxColumns="{Binding DataContext.DriveColumns, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-                <ListBox.GroupStyle>
-                    <GroupStyle>
-                        <GroupStyle.ContainerStyle>
-                            <Style TargetType="GroupItem">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="GroupItem">
-                                            <StackPanel Margin="0,0,0,26">
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                                    <TextBlock Text="{Binding Name, StringFormat={}{0} Drives}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                    <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="12,0,0,0" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Items[0].FileSystemDescription}" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
-                                                    </Border>
-                                                </StackPanel>
-                                                <ItemsPresenter/>
-                                            </StackPanel>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </GroupStyle.ContainerStyle>
-                    </GroupStyle>
-                </ListBox.GroupStyle>
-                <ListBox.ItemContainerStyle>
-                    <Style TargetType="ListBoxItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="Cursor" Value="Hand"/>
-                        <Setter Property="AutomationProperties.Name">
-                            <Setter.Value>
-                                <MultiBinding StringFormat="{}{0}, {1}, {2}">
-                                    <Binding Path="DisplayName"/><Binding Path="CapacityText"/><Binding Path="Details"/>
-                                </MultiBinding>
-                            </Setter.Value>
-                        </Setter>
-                        <Setter Property="FocusVisualStyle">
-                            <Setter.Value>
-                                <Style>
-                                    <Setter Property="Control.Template">
+            <Grid Grid.Row="1" x:Name="DrivesPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenTrue}}">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,2,0,16" Margin="0,0,0,18">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Click="Refresh_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" AutomationProperties.Name="Refresh drives">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Refresh"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                            <Run Text="{Binding TotalFreeText, Mode=OneWay}" FontSize="30" FontWeight="SemiBold"/>
+                            <Run Text="{Binding TotalCapacityText, Mode=OneWay}" FontSize="17" Foreground="{DynamicResource MutedBrush}"/>
+                        </TextBlock>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="1" Background="{DynamicResource InfoBackgroundBrush}" BorderBrush="{DynamicResource InfoBorderBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="16,12" Margin="0,0,0,20" Visibility="{Binding ShowAdminBanner, Converter={StaticResource VisibleWhenTrue}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Viewbox Width="28" Height="28" VerticalAlignment="Center"><ContentControl Content="{StaticResource UacShield}" Focusable="False"/></Viewbox>
+                        <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+                            <TextBlock Text="Scan NTFS drives faster as administrator" FontSize="14" FontWeight="SemiBold"/>
+                            <TextBlock Text="Fast mode reads the NTFS Master File Table directly instead of visiting every folder. Until you restart, drives are scanned in Standard mode."
+                                       Style="{StaticResource Muted}" FontSize="12" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Click="Permissions_Click" VerticalAlignment="Center" AutomationProperties.Name="Restart as administrator">
+                            <StackPanel Orientation="Horizontal">
+                                <Viewbox Width="16" Height="16" Margin="0,0,8,0"><ContentControl Content="{StaticResource UacShield}" Focusable="False"/></Viewbox>
+                                <TextBlock Text="Restart as administrator"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <ListBox Grid.Row="2" x:Name="DrivePicker" ItemsSource="{Binding DriveView}" SelectedItem="{Binding SelectedDrive}"
+                         IsEnabled="{Binding CanChooseDrive}" Background="Transparent" Foreground="{DynamicResource ForegroundBrush}" BorderThickness="0"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
+                         KeyDown="DrivePicker_KeyDown" AutomationProperties.Name="Drives grouped by file system. Click a drive or press Enter to scan it.">
+                    <ListBox.Template>
+                        <ControlTemplate TargetType="ListBox">
+                            <ScrollViewer Background="Transparent" Focusable="False" Padding="0,0,6,0"
+                                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                          CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}">
+                                <ItemsPresenter/>
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ListBox.Template>
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <local:CardPanel MinItemWidth="380" Spacing="16" MaxColumns="{Binding DataContext.DriveColumns, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                    <ListBox.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.ContainerStyle>
+                                <Style TargetType="GroupItem">
+                                    <Setter Property="Template">
                                         <Setter.Value>
-                                            <ControlTemplate><Border BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="10" Margin="-3"/></ControlTemplate>
+                                            <ControlTemplate TargetType="GroupItem">
+                                                <StackPanel Margin="0,0,0,26">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                                                        <TextBlock Text="{Binding Name, StringFormat={}{0} Drives}" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="12,0,0,0" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Items[0].FileSystemDescription}" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <ItemsPresenter/>
+                                                </StackPanel>
+                                            </ControlTemplate>
                                         </Setter.Value>
                                     </Setter>
                                 </Style>
-                            </Setter.Value>
-                        </Setter>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListBoxItem">
-                                    <Border x:Name="Card" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}"
-                                            BorderThickness="1" CornerRadius="8" Padding="20,18,20,16" SnapsToDevicePixels="True">
-                                        <ContentPresenter/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
-                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Card" Property="Background" Value="{DynamicResource SelectedBrush}"/>
-                                            <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SelectedBorderBrush}"/>
-                                            <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
-                                            <Setter TargetName="Card" Property="Padding" Value="19,17,19,15"/>
-                                        </Trigger>
-                                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Card" Property="Opacity" Value=".55"/></Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </ListBox.ItemContainerStyle>
-                <ListBox.ItemTemplate>
-                    <DataTemplate>
-                        <Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <Viewbox Width="54" Height="54" VerticalAlignment="Top" Margin="0,0,18,0">
-                                <Canvas Width="48" Height="48">
-                                    <Path Data="M 10,12 L 38,12 C 39.5,12 40.6,12.8 41.2,14.2 L 46,27 L 2,27 L 6.8,14.2 C 7.4,12.8 8.5,12 10,12 Z" Stroke="#8C98A6" StrokeThickness="0.75">
-                                        <Path.Fill>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#F1F4F8" Offset="0"/><GradientStop Color="#C3CCD6" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Path.Fill>
-                                    </Path>
-                                    <Border Canvas.Left="2" Canvas.Top="26.5" Width="44" Height="13" CornerRadius="0,0,3.5,3.5">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#76838F" Offset="0"/><GradientStop Color="#4D5865" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                    <Ellipse Canvas.Left="38" Canvas.Top="31" Width="4" Height="4" Fill="#5EE08F"/>
-                                    <Canvas Visibility="{Binding IsSystem, Converter={StaticResource VisibleWhenTrue}}">
-                                        <Rectangle Canvas.Left="19.2" Canvas.Top="15.2" Width="4.6" Height="4.3" Fill="#1F8FEA"/>
-                                        <Rectangle Canvas.Left="24.4" Canvas.Top="15.2" Width="4.6" Height="4.3" Fill="#1F8FEA"/>
-                                        <Rectangle Canvas.Left="19.2" Canvas.Top="20.1" Width="4.6" Height="4.3" Fill="#1F8FEA"/>
-                                        <Rectangle Canvas.Left="24.4" Canvas.Top="20.1" Width="4.6" Height="4.3" Fill="#1F8FEA"/>
-                                    </Canvas>
-                                    <Canvas Visibility="{Binding IsLowSpace, Converter={StaticResource VisibleWhenTrue}}">
-                                        <Path Data="M 38,27 L 47.5,44.5 L 28.5,44.5 Z" Fill="{DynamicResource WarningBrush}" Stroke="{DynamicResource PanelBrush}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
-                                        <Rectangle Canvas.Left="37.1" Canvas.Top="32.5" Width="1.8" Height="6.5" Fill="#2A1400"/>
-                                        <Rectangle Canvas.Left="37.1" Canvas.Top="40.3" Width="1.8" Height="1.8" Fill="#2A1400"/>
-                                    </Canvas>
-                                </Canvas>
-                            </Viewbox>
-                            <StackPanel Grid.Column="1">
-                                <TextBlock Text="{Binding DisplayName}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock Text="{Binding CapacityText}" FontSize="13" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                                <local:UsageBar UsedPercent="{Binding UsedPercent, Mode=OneWay}" Label="{Binding FreePercentText, Mode=OneWay}"
-                                                Style="{StaticResource DriveUsageBar}" Margin="0,10,0,0"/>
-                                <DockPanel Margin="0,12,0,0">
-                                    <Button Content="Properties" DockPanel.Dock="Right" Style="{StaticResource ChipButton}" Click="DriveProperties_Click"
-                                            Margin="12,0,0,0" ToolTip="Open this drive's Windows properties"/>
-                                    <TextBlock Text="{Binding Details}" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </DockPanel>
-                            </StackPanel>
-                        </Grid>
-                    </DataTemplate>
-                </ListBox.ItemTemplate>
-            </ListBox>
-
-            <Border Grid.Row="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20,14" Margin="0,4,0,0">
-                <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <StackPanel Margin="0,0,24,0">
-                        <CheckBox Content="Fast NTFS MFT scan" IsChecked="{Binding FastMode}" IsEnabled="{Binding CanChooseFastMode}" ToolTip="{Binding FastModeReadiness}" Margin="0"/>
-                        <TextBlock Text="{Binding FastModeReadiness}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" Margin="20,4,0,0"/>
-                        <Button Content="Permissions…" Style="{StaticResource LinkButton}" Click="Permissions_Click" IsEnabled="{Binding CanChooseDrive}" HorizontalAlignment="Left" Margin="20,4,0,0"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Margin="0,0,24,0">
-                        <CheckBox Content="Summarize with Copilot after scanning" IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0"/>
-                        <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" Margin="20,4,0,0"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="View results" Click="ViewResults_Click" Visibility="{Binding CanViewResults, Converter={StaticResource VisibleWhenTrue}}" Margin="0,0,8,0"/>
-                        <Button Style="{StaticResource PrimaryButton}" Click="Scan_Click" IsEnabled="{Binding CanScan}" MaxWidth="320"
-                                ToolTip="{Binding ScanHint}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{Binding ScanButtonText}">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="{Binding ScanButtonText}" TextTrimming="CharacterEllipsis"/>
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </Border>
-        </Grid>
-
-        <Grid Grid.Row="2" x:Name="ResultsPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenFalse}}">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Grid Margin="0,0,0,16">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center" Margin="0,0,24,0">
-                    <TextBlock Text="{Binding ScanStatus}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                    <TextBlock Text="{Binding ScanDetail}" Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" ToolTip="{Binding ScanDetail}"/>
-                    <ProgressBar IsIndeterminate="{Binding IsScanning}" Height="3" Margin="0,8,0,0" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Width="300" Margin="0,0,24,0" VerticalAlignment="Center"
-                            AutomationProperties.Name="{Binding VolumeSummary}" ToolTip="Volume-reported allocation, not the scanned logical bytes">
-                    <TextBlock Text="{Binding VolumeSummary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                    <local:UsageBar DataContext="{Binding ResultsVolume}" UsedPercent="{Binding UsedPercent, Mode=OneWay}" Label="{Binding FreePercentText, Mode=OneWay}"
-                                    Style="{StaticResource DriveUsageBar}" Margin="0,4,0,0"/>
-                </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Skipped areas" Click="Issues_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5" Margin="0,0,8,0"/>
-                    <Button Content="Cancel scan" Click="CancelScan_Click" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"/>
-                    <Button Content="Scan again" Click="Scan_Click" IsEnabled="{Binding CanScan}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenFalse}}"
-                            ToolTip="{Binding ScanHint}" ToolTipService.ShowOnDisabled="True" Padding="12,6"/>
-                </StackPanel>
-            </Grid>
-
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" MinWidth="530"/>
-                    <ColumnDefinition Width="20"/>
-                    <ColumnDefinition Width="440" MinWidth="360"/>
-                </Grid.ColumnDefinitions>
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/><RowDefinition Height="1.3*" MinHeight="180"/>
-                        <RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="140"/>
-                    </Grid.RowDefinitions>
-                    <DockPanel Margin="0,0,0,12">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                            <Button Content="Root" Click="Root_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5"/>
-                            <Button Content="Up" Click="Up_Click" IsEnabled="{Binding CanGoUp}" Margin="8,0,0,0" Padding="10,5"/>
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Text="Space map" FontSize="17" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding CurrentPath}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,4,12,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentPath}"/>
-                        </StackPanel>
-                    </DockPanel>
-                    <Border Grid.Row="1" CornerRadius="8" Background="{DynamicResource PanelBrush}" ClipToBounds="True">
-                        <Grid>
-                            <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}"
-                                            AutomationProperties.Name="Space map showing folders and their largest subfolders. Use the folder table below for keyboard navigation."/>
-                            <TextBlock Text="{Binding MapHint}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="340" TextAlignment="Center" IsHitTestVisible="False"/>
-                        </Grid>
-                    </Border>
-                    <DockPanel Grid.Row="2" Margin="0,16,0,8">
-                        <Button Content="Open folder" DockPanel.Dock="Right" Click="OpenFolder_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5" Margin="8,0,0,0" ToolTip="Drill into the selected folder; does not open or modify files"/>
-                        <Grid DockPanel.Dock="Right" Width="180">
-                            <TextBox Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Padding="8,5" AutomationProperties.Name="Filter folders by name" ToolTip="Filter immediate folders by name"/>
-                            <TextBlock Text="Filter folders" Foreground="{DynamicResource MutedBrush}" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                        <Style.Triggers><DataTrigger Binding="{Binding Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                            </GroupStyle.ContainerStyle>
+                        </GroupStyle>
+                    </ListBox.GroupStyle>
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                            <Setter Property="Cursor" Value="Hand"/>
+                            <Setter Property="ToolTip" Value="Click to scan this drive. If it was scanned already, its results open."/>
+                            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="DriveCard_PreviewMouseLeftButtonDown"/>
+                            <EventSetter Event="PreviewMouseLeftButtonUp" Handler="DriveCard_PreviewMouseLeftButtonUp"/>
+                            <Setter Property="AutomationProperties.Name">
+                                <Setter.Value>
+                                    <MultiBinding StringFormat="{}{0}, {1}, {2}">
+                                        <Binding Path="DisplayName"/><Binding Path="CapacityText"/><Binding Path="Details"/>
+                                    </MultiBinding>
+                                </Setter.Value>
+                            </Setter>
+                            <Setter Property="FocusVisualStyle">
+                                <Setter.Value>
+                                    <Style>
+                                        <Setter Property="Control.Template">
+                                            <Setter.Value>
+                                                <ControlTemplate><Border BorderBrush="{DynamicResource FocusBrush}" BorderThickness="2" CornerRadius="10" Margin="-3"/></ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
                                     </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                        <TextBlock Text="Folder breakdown" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <DataGrid Grid.Row="3" x:Name="FolderGrid" ItemsSource="{Binding Rows}" MouseDoubleClick="FolderGrid_DoubleClick" KeyDown="FolderGrid_KeyDown"
-                              AutomationProperties.Name="Folders. Recursive sizes include descendants; direct sizes do not. Enter to drill down.">
-                        <DataGrid.Columns>
-                            <DataGridTemplateColumn Header="Folder" Width="*" SortMemberPath="Name">
-                                <DataGridTemplateColumn.CellTemplate>
-                                    <DataTemplate>
-                                        <Grid>
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                            <Border Width="8" Height="8" CornerRadius="2" Background="{Binding Color}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis"/>
-                                        </Grid>
-                                    </DataTemplate>
-                                </DataGridTemplateColumn.CellTemplate>
-                            </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Recursive" Binding="{Binding RecursiveLabel}" SortMemberPath="RecursiveBytes" Width="100"/>
-                            <DataGridTextColumn Header="Direct" Binding="{Binding DirectLabel}" SortMemberPath="DirectBytes" Width="95"/>
-                            <DataGridTextColumn Header="Files" Binding="{Binding FileCount, StringFormat=N0}" SortMemberPath="FileCount" Width="85"/>
-                        </DataGrid.Columns>
-                    </DataGrid>
-                </Grid>
-
-                <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" VerticalAlignment="Stretch"
-                              ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True"
-                              ToolTip="Drag to resize the Copilot summary" AutomationProperties.Name="Resize Copilot summary"/>
-
-                <Border Grid.Column="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20,16">
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <StackPanel Margin="0,0,0,12">
-                            <TextBlock Text="Copilot summary" FontSize="20" FontWeight="SemiBold"/>
-                            <CheckBox x:Name="AutoSummaryToggle" Content="Summarize automatically after scanning"
-                                      IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,12,0,4"/>
-                            <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
-                            <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,12,0,0"/>
-                        </StackPanel>
-                        <local:MarkdownView Grid.Row="1" x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
-                                            AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
-                        <StackPanel Grid.Row="2" Margin="0,12,0,0">
-                            <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="16" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                </Setter.Value>
+                            </Setter>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Card" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                                BorderThickness="1" CornerRadius="8" Padding="20,18,20,16" SnapsToDevicePixels="True">
+                                            <ContentPresenter/>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SelectedBorderBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource SelectedBrush}"/>
+                                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource SelectedBorderBrush}"/>
+                                                <Setter TargetName="Card" Property="BorderThickness" Value="2"/>
+                                                <Setter TargetName="Card" Property="Padding" Value="19,17,19,15"/>
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Card" Property="Opacity" Value=".55"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanAnalyze}" Padding="10,7" ToolTip="Preview the exact payload and adjust privacy settings before sending"/>
-                                <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="12,7" Margin="8,0,0,0"/>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Viewbox Width="54" Height="54" VerticalAlignment="Top" Margin="0,0,18,0">
+                                    <Grid Width="48" Height="48">
+                                        <ContentControl Content="{Binding}" Style="{StaticResource DriveIconStyle}"/>
+                                        <Canvas Visibility="{Binding IsLowSpace, Converter={StaticResource VisibleWhenTrue}}">
+                                            <Path Data="M 38,27 L 47.5,44.5 L 28.5,44.5 Z" Fill="{DynamicResource WarningBrush}" Stroke="{DynamicResource PanelBrush}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+                                            <Rectangle Canvas.Left="37.1" Canvas.Top="32.5" Width="1.8" Height="6.5" Fill="#2A1400"/>
+                                            <Rectangle Canvas.Left="37.1" Canvas.Top="40.3" Width="1.8" Height="1.8" Fill="#2A1400"/>
+                                        </Canvas>
+                                    </Grid>
+                                </Viewbox>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding CapacityText}" FontSize="13" Foreground="{DynamicResource MutedBrush}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                    <local:UsageBar UsedPercent="{Binding UsedPercent, Mode=OneWay}" Label="{Binding FreePercentText, Mode=OneWay}"
+                                                    Style="{StaticResource DriveUsageBar}" Margin="0,10,0,0"/>
+                                    <DockPanel Margin="0,12,0,0">
+                                        <Button Content="Properties" DockPanel.Dock="Right" Style="{StaticResource ChipButton}" Click="DriveProperties_Click"
+                                                Margin="10,0,0,0" ToolTip="Open this drive's Windows properties"/>
+                                        <Border DockPanel.Dock="Right" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
+                                                ToolTip="Scanned by reading the NTFS Master File Table">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding SupportsMft}" Value="True"/>
+                                                                <Condition Binding="{Binding DataContext.PreferFastMode, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="Fast scan" FontSize="11" Foreground="{DynamicResource AccentBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding Details}" FontSize="12" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </StackPanel>
                             </Grid>
-                            <Button Content="Copilot setup &amp; sign-in help" Click="CopilotHelp_Click" Padding="8,6" FontSize="11" Margin="0,8,0,0"/>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20,14" Margin="0,4,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,24,0">
+                            <CheckBox Content="Fast NTFS MFT scan" IsChecked="{Binding PreferFastMode}" IsEnabled="{Binding CanChooseFastMode}" Margin="0"/>
+                            <TextBlock Text="{Binding FastModeReadiness}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" Margin="20,4,0,0"/>
+                            <Button Content="About scan modes…" Style="{StaticResource LinkButton}" Click="Permissions_Click" IsEnabled="{Binding CanChooseDrive}" HorizontalAlignment="Left" Margin="20,4,0,0"/>
                         </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,24,0">
+                            <CheckBox Content="Summarize with Copilot after scanning" IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0"/>
+                            <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" Margin="20,4,0,0"/>
+                        </StackPanel>
+                        <TextBlock Grid.Column="2" Text="Click a drive to scan it" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
                     </Grid>
                 </Border>
             </Grid>
-        </Grid>
 
-        <DockPanel Grid.Row="3" Margin="0,12,0,0">
-            <Button Content="Privacy &amp; accounting" DockPanel.Dock="Right" Click="Privacy_Click" Padding="8,4" FontSize="11"/>
-            <TextBlock Text="Logical sizes, not allocated bytes. Nested folder totals overlap; cleanup is always your choice."
-                       Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"/>
-        </DockPanel>
+            <Grid Grid.Row="1" x:Name="ResultsPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenFalse}}">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,12">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers><DataTrigger Binding="{Binding ScanNotice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding ScanNotice}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive"/>
+                </Border>
+
+                <Grid Grid.Row="1" Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,24,0">
+                        <TextBlock Text="{Binding ScanStatus}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Text="{Binding ScanDetail}" Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" ToolTip="{Binding ScanDetail}"/>
+                        <ProgressBar IsIndeterminate="{Binding IsScanning}" Height="3" Margin="0,8,0,0" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Width="300" Margin="0,0,24,0" VerticalAlignment="Center"
+                                AutomationProperties.Name="{Binding VolumeSummary}" ToolTip="Volume-reported allocation, not the scanned logical bytes">
+                        <TextBlock Text="{Binding VolumeSummary}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                        <local:UsageBar DataContext="{Binding ResultsVolume}" UsedPercent="{Binding UsedPercent, Mode=OneWay}" Label="{Binding FreePercentText, Mode=OneWay}"
+                                        Style="{StaticResource DriveUsageBar}" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="Skipped areas" Click="Issues_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5" Margin="0,0,8,0"/>
+                        <Button Content="Cancel scan" Click="CancelScan_Click" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"/>
+                        <Button Content="Scan again" Click="Scan_Click" IsEnabled="{Binding CanScan}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenFalse}}"
+                                ToolTip="{Binding ScanHint}" ToolTipService.ShowOnDisabled="True" Padding="12,6"/>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="530"/>
+                        <ColumnDefinition Width="20"/>
+                        <ColumnDefinition Width="440" MinWidth="360"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="1.3*" MinHeight="180"/>
+                            <RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="140"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,10">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                <Button Content="Root" Click="Root_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,3"/>
+                                <Button Content="Up" Click="Up_Click" IsEnabled="{Binding CanGoUp}" Margin="8,0,0,0" Padding="10,3"/>
+                            </StackPanel>
+                            <StackPanel>
+                                <TextBlock Text="Space map" FontSize="15" FontWeight="SemiBold"/>
+                                <TextBlock Text="{Binding CurrentPath}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,12,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding CurrentPath}"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Grid.Row="1" CornerRadius="8" Background="{DynamicResource PanelBrush}" ClipToBounds="True">
+                            <Grid>
+                                <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}"
+                                                AutomationProperties.Name="Space map showing folders and their largest subfolders. Use the folder table below for keyboard navigation."/>
+                                <TextBlock Text="{Binding MapHint}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="340" TextAlignment="Center" IsHitTestVisible="False"/>
+                            </Grid>
+                        </Border>
+                        <DockPanel Grid.Row="2" Margin="0,12,0,6">
+                            <Button Content="Open folder" DockPanel.Dock="Right" Click="OpenFolder_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,3" Margin="8,0,0,0" ToolTip="Drill into the selected folder; does not open or modify files"/>
+                            <Grid DockPanel.Dock="Right" Width="180">
+                                <TextBox Text="{Binding Search, UpdateSourceTrigger=PropertyChanged}" Padding="8,3" AutomationProperties.Name="Filter folders by name" ToolTip="Filter immediate folders by name"/>
+                                <TextBlock Text="Filter folders" Foreground="{DynamicResource MutedBrush}" Margin="11,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers><DataTrigger Binding="{Binding Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                            <TextBlock Text="Folder breakdown" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <DataGrid Grid.Row="3" x:Name="FolderGrid" ItemsSource="{Binding Rows}" MouseDoubleClick="FolderGrid_DoubleClick" KeyDown="FolderGrid_KeyDown"
+                                  AutomationProperties.Name="Folders. Recursive sizes include descendants; direct sizes do not. Enter to drill down.">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="Folder" Width="*" SortMemberPath="Name">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Border Width="8" Height="8" CornerRadius="2" Background="{Binding Color}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Recursive" Binding="{Binding RecursiveLabel}" SortMemberPath="RecursiveBytes" Width="100"/>
+                                <DataGridTextColumn Header="Direct" Binding="{Binding DirectLabel}" SortMemberPath="DirectBytes" Width="95"/>
+                                <DataGridTextColumn Header="Files" Binding="{Binding FileCount, StringFormat=N0}" SortMemberPath="FileCount" Width="85"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+
+                    <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                  ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True"
+                                  ToolTip="Drag to resize the Copilot summary" AutomationProperties.Name="Resize Copilot summary"/>
+
+                    <Border Grid.Column="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <StackPanel Margin="0,0,0,10">
+                                <DockPanel>
+                                    <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Copilot summary" FontSize="18" FontWeight="SemiBold"/>
+                                </DockPanel>
+                                <CheckBox x:Name="AutoSummaryToggle" Content="Summarize automatically after scanning"
+                                          IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,10,0,2"/>
+                                <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
+                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                            <local:MarkdownView Grid.Row="1" x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
+                                                AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
+                            <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
+                                <TextBlock Text="Ask a follow-up" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,6"/>
+                                <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource FollowUpChip}" Click="FollowUp_Click" AutomationProperties.Name="{Binding}"
+                                                    ToolTip="Ask Copilot this question about the same folder summary">
+                                                <DockPanel>
+                                                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="9" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"/>
+                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                                                </DockPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Margin="0,8,0,0">
+                                <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="16" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanAnalyze}" Padding="10,6" ToolTip="Preview the exact payload and adjust privacy settings before sending"/>
+                                    <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="12,6" Margin="8,0,0,0"/>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+
+            <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                <Button Content="Privacy &amp; accounting" DockPanel.Dock="Right" Click="Privacy_Click" Padding="8,4" FontSize="11"/>
+                <TextBlock Text="Logical sizes, not allocated bytes. Nested folder totals overlap; cleanup is always your choice."
+                           Foreground="{DynamicResource MutedBrush}" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"/>
+            </DockPanel>
+        </Grid>
     </Grid>
 </Window>

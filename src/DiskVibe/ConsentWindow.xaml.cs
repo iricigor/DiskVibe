@@ -13,6 +13,7 @@ public partial class ConsentWindow : Window
     {
         _snapshot = snapshot;
         InitializeComponent();
+        SourceInitialized += (_, _) => NativeWindow.ApplyTheme(this, ((App)Application.Current).IsLightTheme);
         ScopeLabel.Text = $"Drive: {snapshot.Volume.Root}  |  Scope: {snapshot.Scope}\nSnapshot: {snapshot.CapturedAt:g}  |  {snapshot.Method}";
         UpdatePreview();
     }

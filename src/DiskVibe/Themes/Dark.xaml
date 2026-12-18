@@ -36,6 +36,10 @@
     <SolidColorBrush x:Key="WarningPillBrush" Color="#F7AE62"/>
     <SolidColorBrush x:Key="WarningPillTextBrush" Color="#2A1400"/>
     <SolidColorBrush x:Key="WarningBrush" Color="#F5A524"/>
+    <SolidColorBrush x:Key="CaptionHoverBrush" Color="#1AFFFFFF"/>
+    <SolidColorBrush x:Key="CaptionPressedBrush" Color="#10FFFFFF"/>
+    <SolidColorBrush x:Key="InfoBackgroundBrush" Color="#13243A"/>
+    <SolidColorBrush x:Key="InfoBorderBrush" Color="#2B5582"/>
     <SolidColorBrush x:Key="NoticeBackgroundBrush" Color="#33291D"/>
     <SolidColorBrush x:Key="NoticeBorderBrush" Color="#675135"/>
     <SolidColorBrush x:Key="NoticeForegroundBrush" Color="#F6D6A0"/>
