@@ -75,7 +75,9 @@ the SDK's byte-identical 153 MiB in-process copy, because it connects over stdio
 - **Standard enumeration:** two background directory workers.
 - **Fast NTFS MFT:** opens a local NTFS volume read-only, obtains its geometry with
   `FSCTL_GET_NTFS_VOLUME_DATA`, bootstraps the `$MFT` unnamed data stream, then reads raw
-  records in 4 MiB batches instead of traversing directories. It does not depend on, create,
+  records in 4 MiB batches instead of traversing directories. Each batch is parsed on all CPU
+  cores while the next one is read, into compact per-record arrays rather than objects per file;
+  batches merge in record order, so totals and issue lists are deterministic. It does not depend on, create,
   or modify a USN journal. Fragmented extents, signed mapping-pair offsets, resident or
   nonresident attribute lists, and resolvable `$MFT` extension records are supported.
 - Fast mode requires administrator access and a whole, drive-letter-mounted NTFS volume.
@@ -182,9 +184,11 @@ dotnet test .\tests\DiskVibe.Tests\DiskVibe.Tests.csproj
 
 Tests run on Windows. Raw-volume fixtures exercise the production MFT reader and parser:
 fragmented bootstrap/extension records, resident and large nonresident data, alternate streams,
-hard links and DOS aliases (including names stored in extension records), reparse descendants,
+hard links and DOS aliases (including names stored in extension records, which follow base-record
+names even when the extension comes first), reparse descendants,
 metadata exclusions, stale parent/extension
 identities, cycles, orphaned records, torn sector fixups, inconsistent sizes and cancellation.
+Issue order and the 200-issue cap stay deterministic across parallel-parsed batches.
 The non-elevated native-volume error path is checked when running without administrator access.
 Fixtures verify bulk reads rather than one volume read per file.
 Other tests exercise recursive/direct accounting, real junction loops,

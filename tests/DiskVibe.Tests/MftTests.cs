@@ -95,6 +95,43 @@ public sealed class MftTests
     }
 
     [Fact]
+    public async Task ExtensionNamesFollowBaseNamesEvenWhenTheExtensionPrecedesItsBase()
+    {
+        using var disk = new TestVolume();
+        disk.Write(16, Record(16, true, [Name(5, "A")]));
+        disk.Write(17, Record(17, true, [Name(5, "a")]));
+        disk.Write(30, Record(30, false, [Name(17, "F.BIN")], baseReference: Ref(40)));
+        disk.Write(40, Record(40, false, [Name(16, "f.bin"), Resident(0x80, new byte[13])]));
+        var scan = await Scan(disk);
+        // Both paths are equal ignoring case, so the tie goes to the base record's own name.
+        Assert.Equal(13, Assert.Single(scan.Folders, f => f.Name == "A").RecursiveBytes);
+        Assert.Equal(0, Assert.Single(scan.Folders, f => f.Name == "a").RecursiveBytes);
+        Assert.Equal(1, scan.HardLinkAliasesSkipped);
+        Assert.Equal(0, scan.ErrorCount);
+    }
+
+    [Fact]
+    public async Task ParallelParsingKeepsIssueOrderAndTheIssueCapDeterministic()
+    {
+        using var disk = new TestVolume(recordCount: 8192);
+        var corrupt = new List<int>();
+        for (int i = 16; i < 8192; i++)
+        {
+            var record = Record(i, false, [Name(5, $"file-{i}.bin"), Resident(0x80, new byte[1])]);
+            if (i % 19 == 0)
+            {
+                record[0] = (byte)'B';
+                corrupt.Add(i);
+            }
+            disk.Write(i, record);
+        }
+        var scan = await Scan(disk);
+        Assert.Equal(corrupt.Count, scan.ErrorCount);
+        Assert.Equal(corrupt.Take(200).Select(n => $"Unreadable MFT record {n}: Invalid MFT record signature."), scan.Issues.Select(i => i.Reason));
+        Assert.Equal(8192 - 16 - corrupt.Count, scan.Root.FileCount);
+    }
+
+    [Fact]
     public async Task CyclesOrphansStaleParentsAndTornRecordsCannotInflateTotalsOrLoop()
     {
         using var disk = new TestVolume();
