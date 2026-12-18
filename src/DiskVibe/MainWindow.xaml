@@ -87,6 +87,13 @@
                                 <TextBlock Text="Refresh"/>
                             </StackPanel>
                         </Button>
+                        <Button DockPanel.Dock="Right" Click="History_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                AutomationProperties.Name="Scan history" ToolTip="See and delete the scans saved on this PC">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE81C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="Scan history"/>
+                            </StackPanel>
+                        </Button>
                         <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                             <Run Text="{Binding TotalFreeText, Mode=OneWay}" FontSize="30" FontWeight="SemiBold"/>
                             <Run Text="{Binding TotalCapacityText, Mode=OneWay}" FontSize="17" Foreground="{DynamicResource MutedBrush}"/>
@@ -271,7 +278,7 @@
             </Grid>
 
             <Grid Grid.Row="1" x:Name="ResultsPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenFalse}}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12,8" Margin="0,0,0,12">
                     <Border.Style>
                         <Style TargetType="Border">
@@ -303,7 +310,39 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid Grid.Row="2">
+                <Border Grid.Row="2" x:Name="HistoryBar" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="14,10" Margin="0,0,0,14" Visibility="{Binding ShowHistoryBar, Converter={StaticResource VisibleWhenTrue}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="&#xE81C;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Top" Margin="0,2,12,0"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                            <TextBlock Text="{Binding HistoryText}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock Text="{Binding ComparisonDetail}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" Margin="0,3,0,0"
+                                       Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"/>
+                            <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,8,0,0">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers><DataTrigger Binding="{Binding ComparisonWarnings}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding ComparisonWarnings}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" FontSize="12"
+                                           AutomationProperties.LiveSetting="Assertive"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Compare with previous" Click="CompareWithPrevious_Click" IsEnabled="{Binding CanCompareWithPrevious}" Padding="10,5" Margin="0,0,8,0"
+                                    ToolTip="{Binding PreviousScanHint}" ToolTipService.ShowOnDisabled="True"
+                                    Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenFalse}}"/>
+                            <Button Content="Stop comparing" Click="StopComparing_Click" Padding="10,5" Margin="0,0,8,0"
+                                    Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"/>
+                            <Button Content="Scan history…" Click="History_Click" IsEnabled="{Binding CanCompare}" Padding="10,5"
+                                    ToolTip="Compare with a specific saved scan, or see and delete what is saved"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" MinWidth="530"/>
                         <ColumnDefinition Width="20"/>
@@ -361,7 +400,9 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Recursive" Binding="{Binding RecursiveLabel}" SortMemberPath="RecursiveBytes" Width="100"/>
-                                <DataGridTextColumn Header="Direct" Binding="{Binding DirectLabel}" SortMemberPath="DirectBytes" Width="95"/>
+                                <DataGridTextColumn x:Name="BeforeColumn" Header="Before" Binding="{Binding BeforeLabel}" SortMemberPath="BeforeBytes" Width="95" Visibility="Collapsed"/>
+                                <DataGridTextColumn x:Name="ChangeColumn" Header="Change" Binding="{Binding ChangeLabel}" SortMemberPath="ChangeBytes" Width="150" Visibility="Collapsed"/>
+                                <DataGridTextColumn x:Name="DirectColumn" Header="Direct" Binding="{Binding DirectLabel}" SortMemberPath="DirectBytes" Width="95"/>
                                 <DataGridTextColumn Header="Files" Binding="{Binding FileCount, StringFormat=N0}" SortMemberPath="FileCount" Width="85"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -405,6 +446,9 @@
                             </StackPanel>
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
                                 <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="16" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                <Button Content="Explain changes with Copilot…" Click="ExplainChanges_Click" IsEnabled="{Binding CanExplainChanges}" Padding="10,6" Margin="0,0,0,8"
+                                        Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"
+                                        ToolTip="Preview the comparison summary and privacy options before sending"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanAnalyze}" Padding="10,6" ToolTip="Preview the exact payload and adjust privacy settings before sending"/>
