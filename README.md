@@ -5,8 +5,8 @@ Scan and explore locally, then optionally ask GitHub Copilot for reviewable clea
 
 ## Run
 
-Download a published Windows x64 build, extract the **entire folder**, and double-click
-`DiskVibe.exe`. No terminal or app account is needed for disk browsing.
+Download the published Windows x64 `DiskVibe.exe` and double-click it.
+No installer, terminal or app account is needed for disk browsing.
 
 For development, install the .NET 10 SDK on Windows:
 
@@ -15,14 +15,15 @@ dotnet build DiskVibe.sln
 dotnet run --project .\src\DiskVibe\DiskVibe.csproj
 ```
 
-To produce a self-contained folder that runs without a separately installed .NET runtime:
+To produce the self-contained single-file app, which runs without a separately installed .NET runtime:
 
 ```powershell
 dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\DiskVibe
 ```
 
-Keep the published files alongside the executable; this is not a single-file app.
-The folder is about 170 MiB, almost all of it .NET and WPF: DiskVibe bundles no Copilot runtime.
+The output is one compressed `DiskVibe.exe` of about 70 MiB, almost all of it .NET and WPF: DiskVibe bundles
+no Copilot runtime. On first launch, .NET unpacks a few native WPF libraries to a per-user temporary folder,
+so that start is slightly slower.
 AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through
 Microsoft.Copilot.SDK 2.0.16 (runtime protocol 4; verified with Copilot CLI 1.0.128). If a CLI update
 changes the protocol, DiskVibe explains that the CLI and DiskVibe must be updated together and sends nothing.
