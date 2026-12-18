@@ -121,6 +121,21 @@ public sealed class NativeUiTests
                     Assert.True(confirmed.ShowDialog());
                     Assert.NotNull(confirmed.ApprovedPayload);
 
+                    // Other analysis types preview their own message; only Largest folders can include the scan root.
+                    var users = snapshot.Folders.Single(f => f.Parent == snapshot.Root);
+                    var focused = new ConsentWindow(snapshot, AnalysisKind.SelectedFolder, users);
+                    focused.ContentRendered += (_, _) =>
+                    {
+                        Assert.Equal(Visibility.Collapsed, ((CheckBox)focused.FindName("IncludeRoot")).Visibility);
+                        Assert.Contains("Selected folder", ((TextBlock)focused.FindName("AnalysisLabel")).Text);
+                        var preview = ((TextBox)focused.FindName("Preview")).Text;
+                        Assert.StartsWith(AnalysisPayloadBuilder.SelectedFolderInstructions, preview);
+                        Assert.DoesNotContain("private-name", preview);
+                        FindButton((DependencyObject)focused.Content, "Confirm & analyze").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    };
+                    Assert.True(focused.ShowDialog());
+                    Assert.Equal(AnalysisKind.SelectedFolder, focused.ApprovedPayload!.Kind);
+
                     main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
                         .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
                     Assert.Equal(128, Assert.Single(main.Rows).RecursiveBytes);
@@ -178,6 +193,7 @@ public sealed class NativeUiTests
                         Assert.Contains("incomplete", main.ScanNotice);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("top 100", main.AnalysisStatus);
+                        Assert.Equal("Largest folders", main.AnalysisCaption);
                         var view = (MarkdownView)main.FindName("SummaryView");
                         Assert.DoesNotContain("##", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
                         Assert.DoesNotContain("Follow-up questions", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
@@ -223,6 +239,52 @@ public sealed class NativeUiTests
                         Assert.Equal(3, sent.Count);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("incomplete", main.AnalysisStatus);
+
+                        // Automatic summaries follow the selected whole-scan analysis type, which is shown with the result.
+                        waitForCancellation = false;
+                        Dictionary<FolderEntry, FolderEntry[]> Children() => snapshot.Folders.Where(f => f.Parent is not null)
+                            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
+                        var picker = (ListBox)main.FindName("AnalysisTypePicker");
+                        Assert.Equal(AnalysisType.Available, picker.Items.Cast<AnalysisType>());
+                        Assert.Equal(AnalysisKind.LargestFolders, ((AnalysisType)picker.SelectedItem).Kind);
+                        Assert.Contains("file types", main.UnavailableAnalysisTypes);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.FileTypes);
+                        Assert.Equal(AnalysisKind.LargestFolders, main.SelectedAnalysisType.Kind);
+                        picker.SelectedItem = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        Assert.Equal(AnalysisKind.CleanupOpportunities, main.SelectedAnalysisType.Kind);
+                        Assert.Contains("well-known", main.AutoSummaryDescription);
+                        var switched = completed with { CapturedAt = completed.CapturedAt.AddSeconds(3) };
+                        main.PresentSnapshot(switched, Children());
+                        var switching = main.SummarizeCompletedScanAsync(switched, true);
+                        // Picking another type while the payload is prepared changes what was disclosed, so nothing is sent.
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+                        await switching;
+                        Assert.Equal(3, sent.Count);
+                        Assert.Contains("Nothing was sent", main.AnalysisStatus);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        var cleanupScan = completed with { CapturedAt = completed.CapturedAt.AddSeconds(4) };
+                        main.PresentSnapshot(cleanupScan, Children());
+                        await main.SummarizeCompletedScanAsync(cleanupScan, true);
+                        Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
+                        Assert.Equal(1, sent[3].FolderCount);
+                        Assert.DoesNotContain("private-name", sent[3].Prompt);
+                        Assert.Equal("Cleanup opportunities", main.AnalysisCaption);
+                        Assert.Contains("matched by name and location", main.AnalysisStatus);
+
+                        // Selected folder needs a folder below the scan root, so automatic summaries fall back to Largest folders.
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
+                        Assert.False(main.CanReview);
+                        Assert.Contains("Open a folder", main.ReviewHint);
+                        main.Navigate(Assert.Single(main.Rows).Folder);
+                        Assert.True(main.CanReview);
+                        Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
+                        Assert.Contains("Selected folder runs only from Review", main.AutoSummaryDescription);
+                        var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
+                        main.PresentSnapshot(fallback, Children());
+                        await main.SummarizeCompletedScanAsync(fallback, true);
+                        Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
+                        Assert.Equal("Largest folders", main.AnalysisCaption);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
                     });
 
                     var map = new SpaceMap();
@@ -253,7 +315,7 @@ public sealed class NativeUiTests
                     Assert.True(main.CanAnalyze);
                     main.Close();
                     RunWithDispatcher(() => main.SummarizeCompletedScanAsync(last, true));
-                    Assert.Equal(3, sent.Count);
+                    Assert.Equal(5, sent.Count);
                     app.Shutdown();
                     finished.TrySetResult();
                 }

@@ -59,15 +59,32 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
 7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
    appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
    total space.
-8. After a successful scan, Copilot automatically summarizes the top 100 folders and their sizes.
+8. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
+   (by default **Largest folders**: the top 100 folders and their sizes).
    Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
-   turning the option off while the summary is being prepared sends nothing.
-   The answer is short: a first line with the scan result and a disk overview (size and free space), the
-   biggest space users, what is worth checking, and three suggested follow-up questions shown as buttons.
+   turning the option off, or picking another analysis type, while the summary is being prepared sends nothing.
+   The answer is short. For Largest folders it has a first line with the scan result and a disk overview (size
+   and free space), the biggest space users and what is worth checking; every type ends with three suggested
+   follow-up questions shown as buttons.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
+9. Pick the **Analysis type** at the top of the Copilot pane. The text below the choices says what the type
+   examines and its limits, each answer is labelled with the type that produced it, and **About analysis types…**
+   lists them all. Every type is read-only advice; DiskVibe never deletes or changes files.
+
+   | Type | Examines | Limits |
+   | --- | --- | --- |
+   | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
+   | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
+   | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, each with a safe manual step. | Matched by folder name and location only; contents, ages and types are not checked, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed locations (such as Windows Update downloads) are matched. |
+   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root, so it runs only from **Review & summarize**; while it is selected, automatic summaries use Largest folders. |
+
+   Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
+   guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
+   extensions), **Old files** (modification and access times) and **Duplicate files** (sizes and content
+   hashes, which would require reading file contents).
 
 ### Scan methods and accounting
 
@@ -139,22 +156,37 @@ Already-sent data cannot be recalled, and interrupted advice is labeled incomple
 
 ### The sharing boundary
 
-The automatic option visibly discloses what is shared before scanning. Uncheck it to prevent
-automatic uploads; use **Review & summarize** instead when you want an exact preview first.
+The automatic option visibly discloses what is shared before scanning; the disclosure follows the selected
+analysis type. Uncheck it to prevent automatic uploads; use **Review & summarize** instead when you want an
+exact preview first.
 Turning it off does not recall data already sent; use **Cancel** to stop an in-flight summary.
-Both routes send analysis instructions and the same bounded JSON snapshot:
+Both routes send the selected type's analysis instructions and a bounded JSON snapshot. Every type includes:
 
 - Drive identifier, filesystem, total/free size, percent free, scan status, scope, capture time, scan method,
   skip/error and excluded-hard-link counts, plus the active scanner's accounting rules.
-- Up to 100 folders sorted by recursive size descending, with direct size, recursive file count,
-  incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit.
 - Sizes are rounded, culture-invariant strings such as `11.3 GiB` (matching the app's tables), so
-  answers never quote raw byte counts.
-- The root is excluded by default. Including it consumes one of the 100 slots.
-- A warning that nested recursive totals overlap and must never be added together.
+  answers never quote raw byte counts. Shares are rounded percentages.
+
+Each type then adds its own selection of folders, never more than 100:
+
+- **Largest folders:** up to 100 folders sorted by recursive size descending, with direct size, recursive file
+  count, incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit, plus a
+  warning that nested recursive totals overlap and must never be added together. The root is excluded by
+  default; including it consumes one of the 100 slots.
+- **Space distribution:** up to 40 top-level folders with their share of the measured total and, for the six
+  largest, up to 10 subfolders each with their share of the parent. Grouped remainders (count, size, share)
+  and files stored directly in a folder (size, share, count) make each level add up to its parent.
+  Whole-volume scans also include the volume's used space.
+- **Cleanup opportunities:** up to 100 non-overlapping folders that DiskVibe matched locally, by name and
+  location, to well-known cleanup locations, each with its category, size, share and file count; a
+  description and safe manual step for each listed category; and the number and total size of all matches.
+- **Selected folder:** the folder's path, size, share of the scan and file count; up to 40 subfolders with
+  their share of the folder and grouped remainders; files stored directly in it; and up to 60 deeper folders
+  with `includedIn`.
 
 A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
-masking and root choices), the question, and up to 6,000 characters of the earlier answer.
+masking and root choices), the name of its analysis type, the question, and up to 6,000 characters of the
+earlier answer.
 
 No file contents, individual file names, or error-path details are included.
 The byte count is the actual UTF-8 message size. The token estimate uses roughly four
@@ -174,8 +206,10 @@ memory and session telemetry are disabled. Because the CLI updates independently
 confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
 Every unexpected tool permission is explicitly rejected. Recommendations are inert,
 selectable, natively formatted text, with no executable actions or automatic links.
-The prompt requests a scan-status line, disjoint space consumers, likely cleanup categories with safe
-manual steps, and three follow-up questions; AI advice can still be wrong and always requires human review.
+Each type's prompt asks for a short answer ending with three follow-up questions: Largest folders requests a
+scan-status line, disjoint space consumers and likely cleanup categories with safe manual steps; the other types
+ask for where the space goes, cleanup candidates and what to verify before cleaning, or what a folder holds.
+AI advice can still be wrong and always requires human review.
 GitHub processes approved messages under the user's Copilot policies. The Copilot CLI may retain
 local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
 of that state.
@@ -197,7 +231,9 @@ The non-elevated native-volume error path is checked when running without admini
 Fixtures verify bulk reads rather than one volume read per file.
 Other tests exercise recursive/direct accounting, real junction loops,
 empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
-overlaps, native consent confirmation/cancellation, automatic summary opt-out/cancellation,
+overlaps, analysis-type payloads (distribution partitions, cleanup-location matching outside protected areas,
+selected-folder bounds, unavailable types), automatic summaries following the selected type,
+native consent confirmation/cancellation, automatic summary opt-out/cancellation,
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
 flags, two-level map click targets, live theme switching, permission rejection and Copilot CLI discovery order.
 They do not send scan data to an AI service or require a Copilot account.
@@ -207,6 +243,6 @@ administrator access; synthetic fixtures cannot establish real-drive scan times 
 
 Projects:
 
-- `src\DiskVibe.Core`: scanner, immutable approved-message contract, overlap/redaction logic.
+- `src\DiskVibe.Core`: scanner, analysis types, immutable approved-message contract, overlap/redaction logic.
 - `src\DiskVibe`: WPF UI, consent dialog, weighted interactive map, Copilot SDK adapter.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.
