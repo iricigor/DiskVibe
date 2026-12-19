@@ -25,6 +25,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private Dictionary<FolderEntry, FolderEntry[]> _children = [];
     private CancellationTokenSource? _scanCancellation, _analysisCancellation;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly ScanThroughput _throughput = new();
+    private readonly Stopwatch _throughputClock = new();
+    private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private ScanProgress? _scanProgress;
+    private string? _throughputHint;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
     private bool _preferFastMode = true;
@@ -191,7 +196,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string VolumeSummary => DisplayVolume is { } drive
         ? $"{ByteSize.Format(drive.UsedBytes)} used  •  {ByteSize.Format(drive.FreeBytes)} free  •  {ByteSize.Format(drive.TotalBytes)} total" : "";
     public string ScanStatus { get => _scanStatus; private set { _scanStatus = value; Notify(); } }
-    public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); } }
+    public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); Notify(nameof(ScanDetailToolTip)); } }
+    /// <summary>The full progress line, plus what the live speed counts while a scan runs.</summary>
+    public string ScanDetailToolTip => _throughputHint is null ? ScanDetail : $"{ScanDetail}\n\n{_throughputHint}";
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
@@ -248,6 +255,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
         };
         FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
+        _throughputTimer.Tick += (_, _) =>
+        {
+            _throughput.Update(_throughputClock.Elapsed);
+            ShowScanDetail();
+        };
         DataContext = this;
         Map.FolderClicked += Navigate;
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
@@ -365,11 +377,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var progress = new Progress<ScanProgress>(p =>
             {
                 if (!ReferenceEquals(_scanCancellation, cts) || !IsScanning || cts.IsCancellationRequested) return;
-                ScanStatus = $"{p.Phase}  /  {Count(p.Folders, "folder")}  /  {Count(p.Files, "file")}";
-                ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
+                _throughput.Report(p, _throughputClock.Elapsed);
+                ShowScanProgress(p);
             });
             var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
+            StartThroughput(fast);
             var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
+            // Counting is over, so the speed is removed while the results are prepared.
+            StopThroughput();
             var children = await Task.Run(() => snapshot.Folders.Where(f => f.Parent is not null)
                 .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray()), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
@@ -393,6 +408,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         finally
         {
+            // Forget the progress first, so stopping keeps the completion, cancellation or failure text.
+            _scanProgress = null;
+            StopThroughput();
             _scanCancellation = null;
             IsScanning = false;
             Activity.EndScan(outcome, completed?.Elapsed);
@@ -407,6 +425,43 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private static string Count(long count, string singular, string? plural = null) => $"{count:N0} {(count == 1 ? singular : plural ?? singular + "s")}";
+
+    private void ShowScanProgress(ScanProgress progress)
+    {
+        _scanProgress = progress;
+        ScanStatus = $"{progress.Phase}  /  {Count(progress.Folders, "folder")}  /  {Count(progress.Files, "file")}";
+        ShowScanDetail();
+    }
+
+    /// <summary>Shows the latest progress details, with the live speed next to the elapsed time once it is measured.</summary>
+    private void ShowScanDetail()
+    {
+        if (_scanProgress is not { } p) return;
+        string speed = _throughput.FoldersPerSecond is null ? "" : $"  /  {_throughput.Text}";
+        ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed{speed}  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
+    }
+
+    /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
+    private void StartThroughput(bool fast)
+    {
+        _throughput.Reset();
+        _throughputHint = fast
+            ? "Speed: folder records read from the MFT per second, updated every second. Resolving folder paths afterwards shows no speed."
+            : "Speed: folders discovered per second, updated every second.";
+        Notify(nameof(ScanDetailToolTip));
+        _throughputClock.Restart();
+        _throughputTimer.Start();
+    }
+
+    /// <summary>Stops live speed updates and removes the speed from a progress line that is still shown.</summary>
+    private void StopThroughput()
+    {
+        _throughputTimer.Stop();
+        _throughput.Reset();
+        _throughputHint = null;
+        Notify(nameof(ScanDetailToolTip));
+        ShowScanDetail();
+    }
 
     internal async Task SummarizeCompletedScanAsync(ScanSnapshot snapshot, bool automaticallySummarize)
     {
@@ -426,6 +481,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void CancelScan_Click(object sender, RoutedEventArgs e)
     {
         _scanCancellation?.Cancel();
+        StopThroughput();
         ScanStatus = "Cancelling scan...";
     }
 
