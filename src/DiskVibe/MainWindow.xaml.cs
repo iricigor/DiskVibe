@@ -58,6 +58,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ObservableCollection<VolumeInfo> Drives { get; } = [];
+    /// <summary>Optional local disk-activity monitor, offered on This PC and kept available during scans.</summary>
+    public DiskActivityMonitor Activity { get; }
     public ICollectionView DriveView { get; }
     public IReadOnlyList<FolderRow> Rows { get; private set; } = [];
     /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
@@ -185,10 +187,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow() : this(new CopilotAnalysis().AnalyzeAsync) { }
 
     internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
-        ScanHistoryStore? history = null)
+        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null)
     {
         _analyze = analyze;
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
+        Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
         InitializeComponent();
         DriveView = CollectionViewSource.GetDefaultView(Drives);
         DriveView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(VolumeInfo.FileSystem)));
@@ -208,6 +211,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _lifetime.Cancel();
             _scanCancellation?.Cancel();
             _analysisCancellation?.Cancel();
+            Activity.Dispose();
         };
     }
 
@@ -290,11 +294,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!CanScan || SelectedDrive is not { } selected) return;
         bool summarizeAfterScan = AutoSummarize, fast = FastMode;
         ScanSnapshot? completed = null;
+        string outcome = "Failed";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _scanCancellation = cts;
         // Claim the scan slot before awaiting anything, so repeated clicks cannot start parallel scans.
         IsScanning = true;
         ShowDrives = false;
+        Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
         try
         {
             if (IsAnalyzing)
@@ -322,9 +328,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             cts.Token.ThrowIfCancellationRequested();
             PresentSnapshot(snapshot, children);
             completed = snapshot;
+            outcome = "Completed";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            outcome = "Cancelled";
             ScanStatus = "Scan cancelled. No files changed.";
             ScanDetail = "Partial results were discarded. Start a new scan whenever you are ready.";
         }
@@ -336,7 +344,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 : "Reconnect or unlock the drive, check permissions, and retry.";
             ScanNotice = ex.Message;
         }
-        finally { _scanCancellation = null; IsScanning = false; }
+        finally
+        {
+            _scanCancellation = null;
+            IsScanning = false;
+            Activity.EndScan(outcome, completed?.Elapsed);
+        }
         if (completed is not null && !cts.IsCancellationRequested)
         {
             // Saving to history runs alongside the automatic summary; neither waits for the other.
@@ -889,6 +902,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
+
+    private void MonitorActivity_Click(object sender, RoutedEventArgs e) => Activity.Toggle();
+
+    private void ActivityReport_Click(object sender, RoutedEventArgs e)
+    {
+        if (Activity.LastReport is { } report) DiskActivityPanel.ShowReport(this, report);
+    }
 
     /// <summary>Opens a drive like File Explorer: shows its latest results, or scans it right away.</summary>
     internal void OpenDrive(VolumeInfo drive)

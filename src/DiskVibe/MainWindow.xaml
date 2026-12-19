@@ -78,13 +78,21 @@
             </Border>
 
             <Grid Grid.Row="1" x:Name="DrivesPage" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenTrue}}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,2,0,16" Margin="0,0,0,18">
                     <DockPanel>
                         <Button DockPanel.Dock="Right" Click="Refresh_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" AutomationProperties.Name="Refresh drives">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                 <TextBlock Text="Refresh"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="MonitorButton" DockPanel.Dock="Right" Click="MonitorActivity_Click" VerticalAlignment="Center" Margin="0,0,10,0"
+                                AutomationProperties.Name="{Binding Activity.ToggleText}"
+                                ToolTip="Optional: show live activity of each physical disk from Windows performance counters, before and during scans. Stays on this PC.">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding Activity.ToggleText}"/>
                             </StackPanel>
                         </Button>
                         <Button DockPanel.Dock="Right" Click="History_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" Margin="0,0,10,0"
@@ -120,7 +128,10 @@
                     </Grid>
                 </Border>
 
-                <ListBox Grid.Row="2" x:Name="DrivePicker" ItemsSource="{Binding DriveView}" SelectedItem="{Binding SelectedDrive}"
+                <local:DiskActivityPanel Grid.Row="2" x:Name="DrivesActivityPanel" DataContext="{Binding Activity}" Margin="0,0,0,20"
+                                         Visibility="{Binding IsRunning, Converter={StaticResource VisibleWhenTrue}}"/>
+
+                <ListBox Grid.Row="3" x:Name="DrivePicker" ItemsSource="{Binding DriveView}" SelectedItem="{Binding SelectedDrive}"
                          IsEnabled="{Binding CanChooseDrive}" Background="Transparent" Foreground="{DynamicResource ForegroundBrush}" BorderThickness="0"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.CanContentScroll="False"
                          KeyDown="DrivePicker_KeyDown" AutomationProperties.Name="Drives grouped by file system. Click a drive or press Enter to scan it.">
@@ -260,7 +271,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
 
-                <Border Grid.Row="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20,14" Margin="0,4,0,0">
+                <Border Grid.Row="4" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="20,14" Margin="0,4,0,0">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel Margin="0,0,24,0">
@@ -295,6 +306,12 @@
                         <TextBlock Text="{Binding ScanStatus}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                         <TextBlock Text="{Binding ScanDetail}" Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0" ToolTip="{Binding ScanDetail}"/>
                         <ProgressBar IsIndeterminate="{Binding IsScanning}" Height="3" Margin="0,8,0,0" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"/>
+                        <DockPanel Margin="0,6,0,0" Visibility="{Binding Activity.HasReport, Converter={StaticResource VisibleWhenTrue}}">
+                            <Button DockPanel.Dock="Right" Content="Activity report" Style="{StaticResource LinkButton}" Click="ActivityReport_Click" Margin="12,0,0,0"
+                                    VerticalAlignment="Center" ToolTip="Disk activity recorded during this scan, as plain text you can copy"/>
+                            <TextBlock Text="{Binding Activity.ReportHeadline}" Style="{StaticResource Muted}" FontSize="11" TextWrapping="NoWrap"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Activity.ReportHeadline}"/>
+                        </DockPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Width="300" Margin="0,0,24,0" VerticalAlignment="Center"
                                 AutomationProperties.Name="{Binding VolumeSummary}" ToolTip="Volume-reported allocation, not the scanned logical bytes">
@@ -303,6 +320,8 @@
                                         Style="{StaticResource DriveUsageBar}" Margin="0,4,0,0"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Content="{Binding Activity.ToggleText}" Click="MonitorActivity_Click" Padding="10,5" Margin="0,0,8,0"
+                                ToolTip="Optional: watch each physical disk's activity, including while this scan runs. Stays on this PC."/>
                         <Button Content="Skipped areas" Click="Issues_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5" Margin="0,0,8,0"/>
                         <Button Content="Cancel scan" Click="CancelScan_Click" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"/>
                         <Button Content="Scan again" Click="Scan_Click" IsEnabled="{Binding CanScan}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenFalse}}"
@@ -368,6 +387,24 @@
                                 <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}"
                                                 AutomationProperties.Name="Space map showing folders and their largest subfolders. Use the folder table below for keyboard navigation."/>
                                 <TextBlock Text="{Binding MapHint}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="340" TextAlignment="Center" IsHitTestVisible="False"/>
+                                <!-- The map is empty while scanning, so live disk activity takes its place when monitoring is on. -->
+                                <ScrollViewer x:Name="ScanActivityView" VerticalScrollBarVisibility="Auto" Background="{DynamicResource PanelBrush}">
+                                    <ScrollViewer.Style>
+                                        <Style TargetType="ScrollViewer">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding IsScanning}" Value="True"/>
+                                                        <Condition Binding="{Binding Activity.IsRunning}" Value="True"/>
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ScrollViewer.Style>
+                                    <local:DiskActivityPanel DataContext="{Binding Activity}" Margin="8"/>
+                                </ScrollViewer>
                             </Grid>
                         </Border>
                         <DockPanel Grid.Row="2" Margin="0,12,0,6">

@@ -1,0 +1,117 @@
+<UserControl x:Class="DiskVibe.DiskActivityPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:DiskVibe">
+    <UserControl.Resources>
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+        </Style>
+        <Style x:Key="Metric" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+        </Style>
+        <!-- Disk name, storage type, and a note icon explaining shared or virtual disks. -->
+        <DataTemplate x:Key="DiskIdentity">
+            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding Details}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource LinkBrush}" Margin="6,1,0,0"
+                               VerticalAlignment="Center" ToolTip="{Binding Note}" Visibility="{Binding HasNote, Converter={StaticResource VisibleWhenTrue}}"/>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="WideRow">
+            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GridLineBrush}" Padding="0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="250"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/>
+                        <ColumnDefinition Width="104"/><ColumnDefinition Width="98"/><ColumnDefinition Width="*" MinWidth="120"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="3" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" Margin="-10,0,0,0"
+                            Visibility="{Binding IsScanTarget, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DiskIdentity}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding Active}" Style="{StaticResource Metric}" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Read}" Style="{StaticResource Metric}"/>
+                    <TextBlock Grid.Column="3" Text="{Binding Write}" Style="{StaticResource Metric}"/>
+                    <TextBlock Grid.Column="4" Text="{Binding Transfers}" Style="{StaticResource Metric}"/>
+                    <TextBlock Grid.Column="5" Text="{Binding Response}" Style="{StaticResource Metric}"/>
+                    <local:ActivityGraph Grid.Column="6" Height="28" Values="{Binding History}" Marks="{Binding ScanMarks}"
+                                         Stroke="{DynamicResource SelectedBorderBrush}" Track="{DynamicResource DriveTrackBrush}" MarkFill="{DynamicResource AccentBrush}"
+                                         AutomationProperties.Name="Active time over the last minute"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="CompactRow">
+            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GridLineBrush}" Padding="0,6">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="140"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.2*" MinWidth="90"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Border Grid.RowSpan="2" Width="3" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" Margin="-10,0,0,0"
+                            Visibility="{Binding IsScanTarget, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DiskIdentity}"/>
+                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0" TextAlignment="Right">
+                        <Run Text="{Binding Active, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"/>
+                        <Run Text="active" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+                    </TextBlock>
+                    <local:ActivityGraph Grid.Column="2" Height="28" Values="{Binding History}" Marks="{Binding ScanMarks}"
+                                         Stroke="{DynamicResource SelectedBorderBrush}" Track="{DynamicResource DriveTrackBrush}" MarkFill="{DynamicResource AccentBrush}"
+                                         AutomationProperties.Name="Active time over the last minute"/>
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,12">
+        <StackPanel>
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="About these numbers" Style="{StaticResource LinkButton}" Click="About_Click" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Disk activity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding Status}" Foreground="{DynamicResource MutedBrush}" FontSize="11" VerticalAlignment="Center"
+                           Margin="12,1,12,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}"/>
+            </DockPanel>
+            <TextBlock Text="{Binding ScanContext}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"
+                       FontSize="12" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="10,6" Margin="0,8,0,0" Visibility="{Binding HasDiskError, Converter={StaticResource VisibleWhenTrue}}">
+                <TextBlock x:Name="DiskErrorText" Text="{Binding DiskError}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap"/>
+            </Border>
+
+            <Grid x:Name="WideHeader" Margin="0,10,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="250"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/>
+                    <ColumnDefinition Width="104"/><ColumnDefinition Width="98"/><ColumnDefinition Width="*" MinWidth="120"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Physical disk" Style="{StaticResource Caption}" TextAlignment="Left"/>
+                <TextBlock Grid.Column="1" Text="Active time" Style="{StaticResource Caption}" ToolTip="Share of the last second with at least one request in progress, as in Task Manager"/>
+                <TextBlock Grid.Column="2" Text="Read" Style="{StaticResource Caption}" ToolTip="Bytes read from the disk per second"/>
+                <TextBlock Grid.Column="3" Text="Write" Style="{StaticResource Caption}" ToolTip="Bytes written to the disk per second"/>
+                <TextBlock Grid.Column="4" Text="I/O operations" Style="{StaticResource Caption}" ToolTip="Completed read and write requests per second"/>
+                <TextBlock Grid.Column="5" Text="Response time" Style="{StaticResource Caption}" ToolTip="Average time to complete one request"/>
+                <TextBlock Grid.Column="6" Text="Active time, last 60 s (shaded while scanning)" Style="{StaticResource Caption}" TextAlignment="Left" Margin="0"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <ItemsControl x:Name="DiskRows" ItemsSource="{Binding Disks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
+                          AutomationProperties.Name="Activity of each physical disk" Margin="0,4,0,0"/>
+
+            <TextBlock Text="{Binding ProcessText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
+                       ToolTip="This app's own I/O across all drives, from Windows process counters. It includes reads served from the file cache and directory listings (other), so it is not a share of any disk's activity."/>
+            <DockPanel Margin="0,8,0,0" Visibility="{Binding HasReport, Converter={StaticResource VisibleWhenTrue}}">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                    <Button Content="View report" Style="{StaticResource LinkButton}" Click="ViewReport_Click"/>
+                    <Button x:Name="CopyReportButton" Content="Copy report" Style="{StaticResource LinkButton}" Click="CopyReport_Click" Margin="12,0,0,0"/>
+                </StackPanel>
+                <TextBlock Text="{Binding ReportHeadline}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</UserControl>
