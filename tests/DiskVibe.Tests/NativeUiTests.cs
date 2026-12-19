@@ -67,7 +67,7 @@ public sealed class NativeUiTests
                         analysisEntered.TrySetResult();
                         if (waitForCancellation) await Task.Delay(Timeout.Infinite, ct);
                         return summary;
-                    }, refreshDrives: false);
+                    }, refreshDrives: false, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()));
                     main.Measure(new Size(1400, 960));
                     main.Arrange(new Rect(0, 0, 1400, 960));
                     Assert.False(main.CanAnalyze);
@@ -93,6 +93,7 @@ public sealed class NativeUiTests
                     Assert.False(snapshot.Volume.IsLowSpace);
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
+                    VerifyDiskActivityOnThisPc(main, snapshot.Volume);
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -366,6 +367,69 @@ public sealed class NativeUiTests
         Assert.Equal("#FFC5E4AC", code.Foreground.ToString());
         Assert.Equal("#FF111822", preview.Background.ToString());
         consent.Close();
+    }
+
+    private static void VerifyDiskActivityOnThisPc(MainWindow main, VolumeInfo volume) => RunWithDispatcher(() =>
+    {
+        // Monitoring is optional: nothing is sampled until the start page's button is used.
+        var panel = (DiskActivityPanel)main.FindName("DrivesActivityPanel");
+        var button = (Button)main.FindName("MonitorButton");
+        // The window is not shown yet, so let pending data binding run first.
+        PumpMessages();
+        Assert.Same(main.Activity, panel.DataContext);
+        Assert.False(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Visible, panel.Visibility);
+        Assert.Equal("Stop monitoring", System.Windows.Automation.AutomationProperties.GetName(button));
+
+        main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk($"0 {volume.Root[..2]}", 100, 3 * 1024 * 1024, response: 12)));
+        // An unshown window is not laid out, so the rendering is checked on a standalone panel bound to the same monitor.
+        var view = new DiskActivityPanel { DataContext = main.Activity };
+        void Layout(double width)
+        {
+            view.Measure(new Size(width, 600));
+            view.Arrange(new Rect(0, 0, width, 600));
+            view.UpdateLayout();
+        }
+        Layout(1200);
+        Assert.False(view.IsCompact);
+        var graph = Assert.Single(VisualDescendants<ActivityGraph>(view));
+        // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
+        var drawing = VisualTreeHelper.GetDrawing(graph);
+        Assert.NotNull(drawing);
+        Assert.InRange(drawing.Bounds.Width, graph.ActualWidth - 1, graph.ActualWidth + 1);
+        Assert.Contains(VisualDescendants<TextBlock>(view), text => text.Text == "3 MiB/s");
+
+        // Unreadable counters are explained instead of being shown as an idle disk.
+        const string error = "Windows denied access to its disk performance counters. (PDH status 0xC0000BDB)";
+        main.Activity.Apply(new ActivitySample(DateTimeOffset.Now, []) { DiskError = error });
+        Assert.Equal(error, ((TextBlock)view.FindName("DiskErrorText")).Text);
+        Assert.DoesNotContain(VisualDescendants<TextBlock>(view), text => text.Text is "0%" or "0 B/s");
+
+        // Narrow hosts, such as the results page's map area, switch to two-line rows instead of clipping columns.
+        Layout(600);
+        Assert.True(view.IsCompact);
+        Assert.Equal(Visibility.Collapsed, ((Grid)view.FindName("WideHeader")).Visibility);
+        Assert.Contains(VisualDescendants<TextBlock>(view), text => text.Text.StartsWith("Read n/a  •  Write n/a"));
+        Layout(1200);
+        Assert.False(view.IsCompact);
+
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        return Task.CompletedTask;
+    });
+
+    private static IEnumerable<T> VisualDescendants<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) yield return match;
+            foreach (var nested in VisualDescendants<T>(child)) yield return nested;
+        }
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
