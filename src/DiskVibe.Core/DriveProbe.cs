@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace DiskVibe.Core;
@@ -11,6 +13,9 @@ public static class DriveProbe
     private const uint IoctlStorageQueryProperty = 0x002D1400;
     private const uint FsctlQueryPersistentVolumeState = 0x00090238;
     private const uint DevVolumeFlag = 0x00002000;
+    // Hypervisors present guest disks on ordinary SCSI, SATA or NVMe buses, so only their identity reveals them: Hyper-V and
+    // Azure "Msft Virtual Disk", "VMware Virtual disk", "VBOX HARDDISK", "QEMU HARDDISK", "Red Hat VirtIO" and Xen "PVDISK".
+    private static readonly string[] VirtualDiskMarkers = ["Virtual", "VBOX", "QEMU", "VirtIO", "PVDISK"];
 
     public static (DriveMedia Media, bool IsDevDrive) Probe(string root, DriveType type)
     {
@@ -33,20 +38,41 @@ public static class DriveProbe
     {
         // STORAGE_PROPERTY_QUERY: PropertyId 0 = StorageDeviceProperty, QueryType 0 = PropertyStandardQuery.
         byte[] query = new byte[12], output = new byte[1024];
-        if (DeviceIoControl(handle, IoctlStorageQueryProperty, query, query.Length, output, output.Length, out int returned, IntPtr.Zero) && returned >= 32)
-        {
-            switch (BitConverter.ToUInt32(output, 28)) // STORAGE_DEVICE_DESCRIPTOR.BusType
-            {
-                case 0x11: return DriveMedia.Nvme;
-                case 0x07: return DriveMedia.Usb;
-                case 0x0C or 0x0D: return DriveMedia.SdCard;
-                case 0x0E or 0x0F: return DriveMedia.Virtual;
-            }
-        }
+        if (DeviceIoControl(handle, IoctlStorageQueryProperty, query, query.Length, output, output.Length, out int returned, IntPtr.Zero)
+            && Classify(output.AsSpan(0, returned)) is var device and not DriveMedia.Unknown)
+            return device;
         BitConverter.GetBytes(7).CopyTo(query, 0); // StorageDeviceSeekPenaltyProperty
         if (DeviceIoControl(handle, IoctlStorageQueryProperty, query, query.Length, output, output.Length, out returned, IntPtr.Zero) && returned >= 9)
             return output[8] != 0 ? DriveMedia.Hdd : DriveMedia.Ssd;
         return DriveMedia.Unknown;
+    }
+
+    /// <summary>
+    /// Classifies a STORAGE_DEVICE_DESCRIPTOR by its vendor/product identity, then its bus. Unknown means the device
+    /// alone does not decide, so the seek penalty separates hard disks from SSDs.
+    /// </summary>
+    internal static DriveMedia Classify(ReadOnlySpan<byte> descriptor)
+    {
+        if (descriptor.Length < 32) return DriveMedia.Unknown;
+        string identity = $"{ReadString(descriptor, 12)} {ReadString(descriptor, 16)}"; // VendorIdOffset, ProductIdOffset
+        if (VirtualDiskMarkers.Any(marker => identity.Contains(marker, StringComparison.OrdinalIgnoreCase))) return DriveMedia.Virtual;
+        return BinaryPrimitives.ReadUInt32LittleEndian(descriptor[28..]) switch // BusType
+        {
+            0x11 => DriveMedia.Nvme,
+            0x07 => DriveMedia.Usb,
+            0x0C or 0x0D => DriveMedia.SdCard,
+            0x0E or 0x0F => DriveMedia.Virtual,
+            _ => DriveMedia.Unknown
+        };
+    }
+
+    private static string ReadString(ReadOnlySpan<byte> descriptor, int offsetField)
+    {
+        int offset = BinaryPrimitives.ReadInt32LittleEndian(descriptor[offsetField..]);
+        if (offset <= 0 || offset >= descriptor.Length) return "";
+        var text = descriptor[offset..];
+        int end = text.IndexOf((byte)0);
+        return Encoding.ASCII.GetString(end < 0 ? text : text[..end]).Trim();
     }
 
     private static bool QueryDevDrive(SafeFileHandle handle)

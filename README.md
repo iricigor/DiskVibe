@@ -34,11 +34,13 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    system (NTFS first, then ReFS, then others), with total free space across drives at the top. Each card
    shows the drive's free space, a used-space bar labelled with the free percentage, file system and drive type.
    Icons reflect the storage detected without administrator rights: NVMe SSD, SSD, hard disk, USB drive,
-   SD card, virtual disk, network drive or optical drive. The Windows drive carries a Windows logo; Dev Drives
-   (detectable only when running as administrator) show `</>`. Drives with less than 15% free turn amber with
-   a warning badge. **Properties** opens the drive's Windows properties. **Monitor performance**, next to
-   **Refresh**, shows live activity for each physical disk before and during scans (see
-   [Disk activity monitor](#disk-activity-monitor)).
+   SD card, virtual disk (a mounted VHD/VHDX, or a Hyper-V, VMware, VirtualBox or QEMU guest disk), network drive
+   or optical drive. A plain drive icon means the storage type could not be detected, rather than a guessed hard
+   disk or SSD; hover an icon to see the detected type. The Windows drive carries a Windows badge, and Dev Drives
+   (detectable only when running as administrator) a `</>` badge, on top of the storage icon. Drives with less
+   than 15% free turn amber with a warning badge. **Properties** opens the drive's Windows properties.
+   **Monitor performance**, next to **Refresh**, shows live activity for each physical disk before and during
+   scans (see [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
@@ -269,7 +271,8 @@ Other tests exercise recursive/direct accounting, real junction loops,
 empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
 overlaps, native consent confirmation/cancellation, automatic summary opt-out/cancellation,
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
-flags, two-level map click targets, live theme switching, permission rejection and Copilot CLI discovery order.
+flags, drive-type icons and badges, storage classification (including hypervisor virtual disks), two-level map
+click targets, live theme switching, permission rejection and Copilot CLI discovery order.
 Disk activity tests read the live PhysicalDisk counters (or require an explained PDH failure instead of zeros),
 check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
 average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,

@@ -93,6 +93,7 @@ public sealed class NativeUiTests
                     Assert.False(snapshot.Volume.IsLowSpace);
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
+                    VerifyDriveIcons(main);
                     VerifyDiskActivityOnThisPc(main, snapshot.Volume);
 
                     var cancelled = new ConsentWindow(snapshot);
@@ -307,6 +308,66 @@ public sealed class NativeUiTests
         Assert.EndsWith("deep", new TextRange(nested.ContentStart, nested.ContentEnd).Text.TrimEnd());
     }
 
+    /// <summary>Each storage type has its own artwork; the Windows and Dev Drive marks are badges that leave it visible.</summary>
+    private static void VerifyDriveIcons(MainWindow main)
+    {
+        VolumeInfo hdd = new(@"H:\", "Data", "NTFS", 1000, 500) { Media = DriveMedia.Hdd },
+            ssd = new(@"I:\", "", "NTFS", 1000, 500) { Media = DriveMedia.Ssd, IsSystem = true },
+            vhd = new(@"J:\", "Dev", "ReFS", 1000, 500) { Media = DriveMedia.Virtual, IsDevDrive = true },
+            unknown = new(@"K:\", "", "NTFS", 1000, 500);
+        VolumeInfo[] drives = [hdd, ssd, vhd, unknown];
+        foreach (var drive in drives) main.Drives.Add(drive);
+        // The window is not shown yet (so collapsed): attach its pending bindings, then lay out its content directly.
+        PumpMessages();
+        var content = (UIElement)main.Content;
+        content.Measure(new Size(1400, 960));
+        content.Arrange(new Rect(0, 0, 1400, 960));
+        var cards = VisualDescendants((ListBox)main.FindName("DrivePicker")).OfType<ListBoxItem>().ToDictionary(card => card.DataContext);
+        var icons = drives.ToDictionary(drive => drive, drive =>
+        {
+            var parts = VisualDescendants(cards[drive]).ToArray();
+            var controls = parts.OfType<ContentControl>().ToArray();
+            return (Media: controls.Single(c => c.Style == main.FindResource("DriveMediaStyle")).ContentTemplate,
+                Badge: controls.Single(c => c.Style == main.FindResource("DriveBadgeStyle")),
+                ToolTip: parts.OfType<Viewbox>().Single().ToolTip);
+        });
+        object Resource(string key) => main.FindResource(key);
+
+        Assert.Same(Resource("DriveIcon.Hdd"), icons[hdd].Media);
+        Assert.Same(Resource("DriveIcon.Ssd"), icons[ssd].Media);
+        Assert.Same(Resource("DriveIcon.Virtual"), icons[vhd].Media);
+        // Undetected storage gets the neutral artwork rather than the hard disk or SSD icon.
+        Assert.Same(Resource("DriveIcon.Drive"), icons[unknown].Media);
+        Assert.Equal(4, icons.Values.Select(icon => icon.Media).Distinct().Count());
+        Assert.Equal(Visibility.Visible, icons[ssd].Badge.Visibility);
+        Assert.Same(Resource("DriveBadge.Windows"), icons[ssd].Badge.ContentTemplate);
+        Assert.Equal(Visibility.Visible, icons[vhd].Badge.Visibility);
+        Assert.Same(Resource("DriveBadge.Dev"), icons[vhd].Badge.ContentTemplate);
+        Assert.Equal(Visibility.Collapsed, icons[hdd].Badge.Visibility);
+        Assert.Equal(Visibility.Collapsed, icons[unknown].Badge.Visibility);
+        Assert.Equal("Hard disk", icons[hdd].ToolTip);
+        Assert.Equal("SSD, Windows drive", icons[ssd].ToolTip);
+        Assert.Equal("Virtual disk, Dev Drive", icons[vhd].ToolTip);
+        Assert.Equal("Local disk, storage type not detected", icons[unknown].ToolTip);
+        // The badge backdrop follows the card color, so the mark stays legible in both themes.
+        var backdrop = VisualDescendants(icons[ssd].Badge).OfType<Border>().Single();
+        main.IsLightTheme = true;
+        Assert.Equal("#FFFFFFFF", backdrop.Background.ToString());
+        main.IsLightTheme = false;
+        Assert.Equal("#FF161D28", backdrop.Background.ToString());
+        foreach (var drive in drives) main.Drives.Remove(drive);
+    }
+
+    private static IEnumerable<DependencyObject> VisualDescendants(DependencyObject parent)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var nested in VisualDescendants(child)) yield return nested;
+        }
+    }
+
     private static void VerifyCaptionButtons(MainWindow main)
     {
         // Windows 11 shows Snap Layouts only when the maximize button reports HTMAXBUTTON from WM_NCHITTEST.
@@ -395,24 +456,24 @@ public sealed class NativeUiTests
         }
         Layout(1200);
         Assert.False(view.IsCompact);
-        var graph = Assert.Single(VisualDescendants<ActivityGraph>(view));
+        var graph = Assert.Single(VisualDescendants(view).OfType<ActivityGraph>());
         // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
         var drawing = VisualTreeHelper.GetDrawing(graph);
         Assert.NotNull(drawing);
         Assert.InRange(drawing.Bounds.Width, graph.ActualWidth - 1, graph.ActualWidth + 1);
-        Assert.Contains(VisualDescendants<TextBlock>(view), text => text.Text == "3 MiB/s");
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text == "3 MiB/s");
 
         // Unreadable counters are explained instead of being shown as an idle disk.
         const string error = "Windows denied access to its disk performance counters. (PDH status 0xC0000BDB)";
         main.Activity.Apply(new ActivitySample(DateTimeOffset.Now, []) { DiskError = error });
         Assert.Equal(error, ((TextBlock)view.FindName("DiskErrorText")).Text);
-        Assert.DoesNotContain(VisualDescendants<TextBlock>(view), text => text.Text is "0%" or "0 B/s");
+        Assert.DoesNotContain(VisualDescendants(view).OfType<TextBlock>(), text => text.Text is "0%" or "0 B/s");
 
         // Narrow hosts, such as the results page's map area, switch to two-line rows instead of clipping columns.
         Layout(600);
         Assert.True(view.IsCompact);
         Assert.Equal(Visibility.Collapsed, ((Grid)view.FindName("WideHeader")).Visibility);
-        Assert.Contains(VisualDescendants<TextBlock>(view), text => text.Text.StartsWith("Read n/a  •  Write n/a"));
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text.StartsWith("Read n/a  •  Write n/a"));
         Layout(1200);
         Assert.False(view.IsCompact);
 
@@ -422,15 +483,6 @@ public sealed class NativeUiTests
         return Task.CompletedTask;
     });
 
-    private static IEnumerable<T> VisualDescendants<T>(DependencyObject parent) where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is T match) yield return match;
-            foreach (var nested in VisualDescendants<T>(child)) yield return nested;
-        }
-    }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
