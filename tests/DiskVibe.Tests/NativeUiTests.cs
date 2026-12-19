@@ -22,6 +22,7 @@ public sealed class NativeUiTests
     public async Task ConsentRequiresConfirmationPreservesExactPreviewAndNativeViewsRender()
     {
         var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "DiskVibe-ui-" + Guid.NewGuid().ToString("N"))).FullName;
+        var historyFolder = Path.Combine(Path.GetTempPath(), "DiskVibe-ui-history-" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(Path.Combine(directory, "Users", "private-name", "Cache"));
@@ -60,6 +61,7 @@ public sealed class NativeUiTests
                     var sent = new List<AnalysisPayload>();
                     bool waitForCancellation = false;
                     var analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var history = new ScanHistoryStore(historyFolder);
                     var main = new MainWindow(async (payload, progress, ct) =>
                     {
                         sent.Add(payload);
@@ -67,7 +69,7 @@ public sealed class NativeUiTests
                         analysisEntered.TrySetResult();
                         if (waitForCancellation) await Task.Delay(Timeout.Infinite, ct);
                         return summary;
-                    }, refreshDrives: false);
+                    }, refreshDrives: false, history: history, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()));
                     main.Measure(new Size(1400, 960));
                     main.Arrange(new Rect(0, 0, 1400, 960));
                     Assert.False(main.CanAnalyze);
@@ -94,6 +96,7 @@ public sealed class NativeUiTests
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
                     VerifyDriveIcons(main);
+                    VerifyDiskActivityOnThisPc(main, snapshot.Volume);
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -121,6 +124,21 @@ public sealed class NativeUiTests
                     };
                     Assert.True(confirmed.ShowDialog());
                     Assert.NotNull(confirmed.ApprovedPayload);
+
+                    // Other analysis types preview their own message; only Largest folders can include the scan root.
+                    var users = snapshot.Folders.Single(f => f.Parent == snapshot.Root);
+                    var focused = new ConsentWindow(snapshot, AnalysisKind.SelectedFolder, users);
+                    focused.ContentRendered += (_, _) =>
+                    {
+                        Assert.Equal(Visibility.Collapsed, ((CheckBox)focused.FindName("IncludeRoot")).Visibility);
+                        Assert.Contains("Selected folder", ((TextBlock)focused.FindName("AnalysisLabel")).Text);
+                        var preview = ((TextBox)focused.FindName("Preview")).Text;
+                        Assert.StartsWith(AnalysisPayloadBuilder.SelectedFolderInstructions, preview);
+                        Assert.DoesNotContain("private-name", preview);
+                        FindButton((DependencyObject)focused.Content, "Confirm & analyze").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    };
+                    Assert.True(focused.ShowDialog());
+                    Assert.Equal(AnalysisKind.SelectedFolder, focused.ApprovedPayload!.Kind);
 
                     main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
                         .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
@@ -179,6 +197,7 @@ public sealed class NativeUiTests
                         Assert.Contains("incomplete", main.ScanNotice);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("top 100", main.AnalysisStatus);
+                        Assert.Equal("Largest folders", main.AnalysisCaption);
                         var view = (MarkdownView)main.FindName("SummaryView");
                         Assert.DoesNotContain("##", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
                         Assert.DoesNotContain("Follow-up questions", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
@@ -224,7 +243,57 @@ public sealed class NativeUiTests
                         Assert.Equal(3, sent.Count);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("incomplete", main.AnalysisStatus);
+
+                        // Automatic summaries follow the selected whole-scan analysis type, which is shown with the result.
+                        waitForCancellation = false;
+                        Dictionary<FolderEntry, FolderEntry[]> Children() => snapshot.Folders.Where(f => f.Parent is not null)
+                            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
+                        var picker = (ListBox)main.FindName("AnalysisTypePicker");
+                        Assert.Equal(AnalysisType.Available, picker.Items.Cast<AnalysisType>());
+                        Assert.Equal(AnalysisKind.LargestFolders, ((AnalysisType)picker.SelectedItem).Kind);
+                        Assert.Contains("file types", main.UnavailableAnalysisTypes);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.FileTypes);
+                        Assert.Equal(AnalysisKind.LargestFolders, main.SelectedAnalysisType.Kind);
+                        picker.SelectedItem = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        Assert.Equal(AnalysisKind.CleanupOpportunities, main.SelectedAnalysisType.Kind);
+                        Assert.Contains("well-known", main.AutoSummaryDescription);
+                        var switched = completed with { CapturedAt = completed.CapturedAt.AddSeconds(3) };
+                        main.PresentSnapshot(switched, Children());
+                        var switching = main.SummarizeCompletedScanAsync(switched, true);
+                        // Picking another type while the payload is prepared changes what was disclosed, so nothing is sent.
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+                        await switching;
+                        Assert.Equal(3, sent.Count);
+                        Assert.Contains("Nothing was sent", main.AnalysisStatus);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        var cleanupScan = completed with { CapturedAt = completed.CapturedAt.AddSeconds(4) };
+                        main.PresentSnapshot(cleanupScan, Children());
+                        await main.SummarizeCompletedScanAsync(cleanupScan, true);
+                        Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
+                        Assert.Equal(1, sent[3].FolderCount);
+                        Assert.DoesNotContain("private-name", sent[3].Prompt);
+                        Assert.Equal("Cleanup opportunities", main.AnalysisCaption);
+                        Assert.Contains("matched by name and location", main.AnalysisStatus);
+
+                        // Selected folder needs a folder below the scan root, so automatic summaries fall back to Largest folders.
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
+                        Assert.False(main.CanReview);
+                        Assert.Contains("Open a folder", main.ReviewHint);
+                        main.Navigate(Assert.Single(main.Rows).Folder);
+                        Assert.True(main.CanReview);
+                        Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
+                        Assert.Contains("Selected folder runs only from Review", main.AutoSummaryDescription);
+                        var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
+                        main.PresentSnapshot(fallback, Children());
+                        await main.SummarizeCompletedScanAsync(fallback, true);
+                        Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
+                        Assert.Equal("Largest folders", main.AnalysisCaption);
+                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
                     });
+
+                    waitForCancellation = false;
+                    RunWithDispatcher(() => VerifyHistoryAndComparisonAsync(main, directory, history, sent));
+                    Assert.Equal(7, sent.Count);
 
                     var map = new SpaceMap();
                     var large = new FolderEntry(Path.Combine(directory, "Large"), snapshot.Root);
@@ -254,7 +323,7 @@ public sealed class NativeUiTests
                     Assert.True(main.CanAnalyze);
                     main.Close();
                     RunWithDispatcher(() => main.SummarizeCompletedScanAsync(last, true));
-                    Assert.Equal(3, sent.Count);
+                    Assert.Equal(7, sent.Count);
                     app.Shutdown();
                     finished.TrySetResult();
                 }
@@ -265,7 +334,149 @@ public sealed class NativeUiTests
             thread.Start();
             await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
-        finally { Directory.Delete(directory, recursive: true); }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+            if (Directory.Exists(historyFolder)) Directory.Delete(historyFolder, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Saves a scan, changes the folder, rescans and compares: change columns, removed rows, warnings, the reviewed
+    /// comparison message and its follow-up, and choosing or deleting saved scans in the history window.
+    /// </summary>
+    private static async Task VerifyHistoryAndComparisonAsync(MainWindow main, string directory, ScanHistoryStore history, List<AnalysisPayload> sent)
+    {
+        var volume = new VolumeInfo(Path.GetPathRoot(directory)!, "UI test", "NTFS", 1_000_000, 500_000);
+        string cache = Path.Combine(directory, "Users", "private-name", "Cache");
+        static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
+            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray());
+        var grid = (DataGrid)main.FindName("FolderGrid");
+        DataGridColumn Column(string header) => grid.Columns.Single(c => Equals(c.Header, header));
+
+        await File.WriteAllBytesAsync(Path.Combine(cache, "folder-0", "old.bin"), new byte[300]);
+        var before = await new DiskScanner().ScanAsync(volume, directory, false, null, CancellationToken.None);
+        main.PresentSnapshot(before, Children(before));
+        await main.RememberScanAsync(before);
+        var saved = Assert.Single(history.List());
+        Assert.Equal(saved.Id, main.SavedScan!.Id);
+        Assert.False(main.CanCompareWithPrevious);
+        Assert.Contains("saved to history", main.HistoryText);
+
+        // Grow one folder, add another and remove a third, then scan again.
+        Directory.Delete(Path.Combine(cache, "folder-0"), recursive: true);
+        await File.WriteAllBytesAsync(Path.Combine(cache, "data.bin"), new byte[4096]);
+        await File.WriteAllBytesAsync(Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "Added")).FullName, "new.bin"), new byte[2048]);
+        var after = await new DiskScanner().ScanAsync(volume with { FreeBytes = 490_000 }, directory, false, null, CancellationToken.None);
+        main.PresentSnapshot(after, Children(after));
+        await main.RememberScanAsync(after);
+        Assert.Equal(2, history.List().Count);
+        Assert.True(main.CanCompareWithPrevious);
+        Assert.Contains("Previous scan of this drive", main.HistoryText);
+        Assert.Equal(Visibility.Collapsed, Column("Change").Visibility);
+
+        FindButton(main, "Compare with previous").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 300 && !main.IsComparing; i++) await Task.Delay(10);
+        Assert.True(main.IsComparing);
+        var comparison = main.Comparison!;
+        Assert.Equal(saved.Id, comparison.Baseline.Id);
+        Assert.Equal("", main.ComparisonWarnings);
+        Assert.Contains("Compared with the scan from", main.HistoryText);
+        Assert.Contains("used space +9.8 KiB".Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), main.HistoryText);
+        Assert.Equal((Visibility.Visible, Visibility.Visible, Visibility.Collapsed),
+            (Column("Before").Visibility, Column("Change").Visibility, Column("Direct").Visibility));
+        var users = Assert.Single(main.Rows, r => r.Folder.Name == "Users");
+        Assert.Equal((FolderChangeKind.Grown, 4096L - 428), (users.Change!.Kind, users.ChangeBytes));
+        var added = Assert.Single(main.Rows, r => r.Folder.Name == "Added");
+        Assert.Equal((FolderChangeKind.Added, "—"), (added.Change!.Kind, added.BeforeLabel));
+        Assert.EndsWith("(new)", added.ChangeLabel);
+
+        var cacheFolder = after.Folders.Single(f => f.Path == cache);
+        main.Navigate(cacheFolder);
+        var removed = Assert.Single(main.Rows, r => r.IsMissing);
+        Assert.Equal(("folder-0 (removed)", "—", -300L), (removed.Name, removed.RecursiveLabel, removed.ChangeBytes));
+        Assert.Contains("Files directly inside", main.ComparisonDetail);
+        // Removed folders are listed but cannot be opened.
+        grid.SelectedItem = removed;
+        FindButton(main, "Open folder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(cache, main.CurrentPath);
+
+        var consent = new ConsentWindow(comparison);
+        consent.ContentRendered += (_, _) =>
+        {
+            var preview = (TextBox)consent.FindName("Preview");
+            var mask = (CheckBox)consent.FindName("MaskProfiles");
+            Assert.Contains("COMPARISON:", preview.Text);
+            Assert.DoesNotContain("private-name", preview.Text);
+            Assert.DoesNotContain("old.bin", preview.Text);
+            Assert.Equal(Visibility.Collapsed, ((CheckBox)consent.FindName("IncludeRoot")).Visibility);
+            mask.IsChecked = false;
+            Assert.Contains("private-name", preview.Text);
+            mask.IsChecked = true;
+            FindButton((DependencyObject)consent.Content, "Confirm & analyze").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        Assert.True(consent.ShowDialog());
+        var approved = consent.ApprovedPayload!;
+        await main.ExplainChangesAsync(comparison, approved);
+        Assert.Same(approved, sent[^1]);
+        Assert.Contains("largest folder changes since", main.AnalysisStatus);
+        // A comparison is not one of the selectable analysis types, so its answer and follow-ups never claim to be one.
+        Assert.Null(approved.Kind);
+        Assert.StartsWith("Changes since", main.AnalysisCaption);
+        using (var json = JsonDocument.Parse(approved.SnapshotJson))
+        {
+            var folders = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
+            Assert.Contains(folders, f => f.GetProperty("status").GetString() == "removed" && f.GetProperty("change").GetString() == "\u2212300 B");
+            Assert.Contains(folders, f => f.GetProperty("status").GetString() == "new" && f.GetProperty("change").GetString() == "+2 KiB");
+        }
+        await main.AskFollowUpAsync(main.FollowUps[0]);
+        Assert.Equal(approved.SnapshotJson, sent[^1].SnapshotJson);
+        Assert.Contains("same comparison", main.AnalysisStatus);
+        Assert.DoesNotContain("snapshot comes from", sent[^1].Prompt);
+        Assert.StartsWith("Changes since", main.AnalysisCaption);
+
+        // The history window offers the previous scan of this drive, never the open results themselves.
+        var picker = new HistoryWindow(history, after, main.SavedScan!.Id);
+        picker.ContentRendered += (_, _) =>
+        {
+            var list = (DataGrid)picker.FindName("ScanList");
+            var compare = (Button)picker.FindName("CompareButton");
+            Assert.Equal(saved.Id, ((HistoryRow)list.SelectedItem).Scan.Id);
+            Assert.True(compare.IsEnabled);
+            list.SelectedItem = Assert.Single(picker.Rows, r => r.IsCurrent);
+            Assert.False(compare.IsEnabled);
+            list.SelectedItem = Assert.Single(picker.Rows, r => r.CanCompare);
+            compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        Assert.True(picker.ShowDialog());
+        Assert.Equal(saved.Id, picker.SelectedScan!.Id);
+
+        var manager = new HistoryWindow(history);
+        manager.ContentRendered += (_, _) =>
+        {
+            Assert.Equal(Visibility.Collapsed, ((Button)manager.FindName("CompareButton")).Visibility);
+            ((DataGrid)manager.FindName("ScanList")).SelectedItem = manager.Rows.Single(r => r.Scan.Id == saved.Id);
+            ((Button)manager.FindName("DeleteButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Single(manager.Rows);
+            ((CheckBox)manager.FindName("SaveToggle")).IsChecked = false;
+            manager.Close();
+        };
+        manager.ShowDialog();
+        Assert.False(history.SaveEnabled);
+        // Deleting the saved scan being compared with ends the comparison.
+        await main.RefreshHistoryAsync();
+        Assert.False(main.IsComparing);
+        Assert.False(main.CanCompareWithPrevious);
+        Assert.Equal(Visibility.Visible, Column("Direct").Visibility);
+        Assert.All(main.Rows, r => Assert.Null(r.Change));
+
+        var unsaved = after with { CapturedAt = after.CapturedAt.AddMinutes(1) };
+        main.PresentSnapshot(unsaved, Children(after));
+        await main.RememberScanAsync(unsaved);
+        Assert.Null(main.SavedScan);
+        Assert.Contains("Saving scans to history is off", main.HistoryText);
+        Assert.Single(history.List());
+        history.SaveEnabled = true;
     }
 
     private static void VerifyReadableInertMarkdown()
@@ -428,6 +639,60 @@ public sealed class NativeUiTests
         Assert.Equal("#FF111822", preview.Background.ToString());
         consent.Close();
     }
+
+    private static void VerifyDiskActivityOnThisPc(MainWindow main, VolumeInfo volume) => RunWithDispatcher(() =>
+    {
+        // Monitoring is optional: nothing is sampled until the start page's button is used.
+        var panel = (DiskActivityPanel)main.FindName("DrivesActivityPanel");
+        var button = (Button)main.FindName("MonitorButton");
+        // The window is not shown yet, so let pending data binding run first.
+        PumpMessages();
+        Assert.Same(main.Activity, panel.DataContext);
+        Assert.False(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Visible, panel.Visibility);
+        Assert.Equal("Stop monitoring", System.Windows.Automation.AutomationProperties.GetName(button));
+
+        main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk($"0 {volume.Root[..2]}", 100, 3 * 1024 * 1024, response: 12)));
+        // An unshown window is not laid out, so the rendering is checked on a standalone panel bound to the same monitor.
+        var view = new DiskActivityPanel { DataContext = main.Activity };
+        void Layout(double width)
+        {
+            view.Measure(new Size(width, 600));
+            view.Arrange(new Rect(0, 0, width, 600));
+            view.UpdateLayout();
+        }
+        Layout(1200);
+        Assert.False(view.IsCompact);
+        var graph = Assert.Single(VisualDescendants(view).OfType<ActivityGraph>());
+        // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
+        var drawing = VisualTreeHelper.GetDrawing(graph);
+        Assert.NotNull(drawing);
+        Assert.InRange(drawing.Bounds.Width, graph.ActualWidth - 1, graph.ActualWidth + 1);
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text == "3 MiB/s");
+
+        // Unreadable counters are explained instead of being shown as an idle disk.
+        const string error = "Windows denied access to its disk performance counters. (PDH status 0xC0000BDB)";
+        main.Activity.Apply(new ActivitySample(DateTimeOffset.Now, []) { DiskError = error });
+        Assert.Equal(error, ((TextBlock)view.FindName("DiskErrorText")).Text);
+        Assert.DoesNotContain(VisualDescendants(view).OfType<TextBlock>(), text => text.Text is "0%" or "0 B/s");
+
+        // Narrow hosts, such as the results page's map area, switch to two-line rows instead of clipping columns.
+        Layout(600);
+        Assert.True(view.IsCompact);
+        Assert.Equal(Visibility.Collapsed, ((Grid)view.FindName("WideHeader")).Visibility);
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text.StartsWith("Read n/a  •  Write n/a"));
+        Layout(1200);
+        Assert.False(view.IsCompact);
+
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(main.Activity.IsRunning);
+        Assert.Equal(Visibility.Collapsed, panel.Visibility);
+        return Task.CompletedTask;
+    });
+
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {

@@ -92,7 +92,11 @@ public sealed class ScannerTests : IDisposable
             Assert.Equal(1, snapshot.ErrorCount);
             Assert.True(snapshot.Root.Incomplete);
             Assert.Equal(7, snapshot.Root.RecursiveBytes);
-            Assert.True(Assert.Single(snapshot.Folders, f => f.Name == "locked").Incomplete);
+            var lockedFolder = Assert.Single(snapshot.Folders, f => f.Name == "locked");
+            Assert.True(lockedFolder.Incomplete);
+            // Only the folder that could not be listed is marked, not the ancestors that inherit Incomplete.
+            Assert.True(lockedFolder.ListingIncomplete);
+            Assert.False(snapshot.Root.ListingIncomplete);
             Assert.Equal(locked.FullName, Assert.Single(snapshot.Issues).Path);
             Assert.Contains("\"incomplete\": true", AnalysisPayloadBuilder.Build(snapshot, false).SnapshotJson);
         }
