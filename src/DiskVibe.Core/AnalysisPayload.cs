@@ -14,7 +14,7 @@ public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int Fol
 
 public static partial class AnalysisPayloadBuilder
 {
-    private const string Safety = """
+    internal const string Safety = """
         Never provide shell commands, scripts or links. Never suggest deleting Windows, WinSxS, Program Files,
         installer stores or unknown system files. For caches, containers, VMs and installers, point to the owning
         application's cleanup settings, Windows Storage Sense, or the Recycle Bin for user-owned files.
@@ -130,7 +130,7 @@ public static partial class AnalysisPayloadBuilder
     }
 
     [GeneratedRegex(@"(\\Users\\)[^\\]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ProfileName();
+    internal static partial Regex ProfileName();
 }
 
 public static partial class CopilotResponse
