@@ -43,7 +43,7 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
    **Restart as administrator**. It explains the trade-off and asks before restarting through Windows'
-   administrator prompt; a restart discards current in-memory results.
+   administrator prompt; a restart discards current in-memory results (saved scan history is kept).
 4. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is used for whole local NTFS drives
    when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
 5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
@@ -70,6 +70,16 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
+9. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
+   names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
+   **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column steps
+   aside meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
+   subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
+   states the current folder's own change and the change of the files directly inside it. The bar identifies both
+   scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
+   changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
+   comparing, **Explain changes with Copilot…** previews a bounded comparison message and sends it only after
+   you confirm. **Scan history** on This PC lists, deletes and stops saving scans.
 
 ### Scan methods and accounting
 
@@ -116,8 +126,38 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
   paths produce incomplete accounting and visible issues rather than fabricated totals.
   The root is marked incomplete when any record fails. A damaged root or bootstrap aborts the scan.
   Directory chains are bounded to 1024 levels and paths to 32,760 characters.
-- Results live in memory. There is no background scanning, telemetry from DiskVibe, cleanup,
-  deletion, shell execution, backup management or synchronization.
+- Full results live in memory; [scan history](#scan-history) keeps only a bounded summary of each completed
+  scan. There is no background scanning, telemetry from DiskVibe, cleanup or deletion of your files, shell
+  execution, backup management or synchronization.
+
+### Scan history
+
+- Completed scans are saved to `%LOCALAPPDATA%\DiskVibe\History`; incomplete ones are saved and marked, and
+  cancelled or failed scans never are. Each scan is one gzip-compressed JSON Lines file
+  (`scan-<UTC time>-<id>.json.gz`). Its first line summarizes the scan: capture time, scope, the drive's root,
+  label, file system, capacity and free space, scan method and accounting rules, elapsed time, measured size,
+  file and folder counts, and reparse, error and hard-link counts. Every further line is one folder: path, parent,
+  recursive and direct size, file count, partial flags, and the total size and number of its subfolders that were
+  too small to record.
+- At most the 20,000 largest folders of a scan are kept (about 0.5 MiB for 20,000 Windows folders). A parent is
+  never smaller than its children, so this set includes every ancestor and stays a navigable tree. No file names,
+  file contents, error paths or Copilot answers are stored, and history is never uploaded. Fast NTFS MFT scans
+  can include the names of protected folders.
+- The 25 newest scans of each drive are kept; older ones are deleted automatically. **Scan history** (on This PC
+  and on the results page) lists every saved scan and its size on disk, deletes selected scans or all of them, and
+  has a **Save completed scans to history** switch. The switch is remembered in `settings.json` in the same folder,
+  which **Delete all** keeps; turning it off stops saving new scans and keeps existing ones until you delete them.
+- A comparison uses the open scan's full tree, so current sizes are exact; earlier sizes are exact for recorded
+  folders. A folder missing from the saved scan is *new* when its nearest recorded ancestor kept all of its
+  subfolders; otherwise its earlier size is shown as an upper bound such as `≤ 12 MiB` and its change as a range.
+  *Removed* means this scan did not find the folder: it was deleted, renamed or moved, or is now skipped.
+- When a Standard scan could not fully list a folder (for example because access was denied), DiskVibe does not
+  guess what is beneath it: folders there show an *unknown* earlier size, or are listed as *not found* rather than
+  removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked
+  or sent to Copilot.
+- Sizes are compared under each scan's own accounting rules. A Standard scan compared with a Fast NTFS MFT scan,
+  a different disk behind the same drive letter, or an incomplete scan is flagged in the comparison bar and in the
+  Copilot message rather than presented as plain growth.
 
 ### Optional Copilot setup
 
@@ -131,7 +171,7 @@ it does not collect credentials, require a Microsoft account, or introduce an ap
 Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
 Use **Copilot setup & sign-in help** for the official instructions.
 
-No Copilot client is started during app launch, scanning, browsing, payload preview, or
+No Copilot client is started during app launch, scanning, browsing, comparing, payload preview, or
 cancellation of the consent dialog. After a completed scan with automatic summaries enabled,
 or a manually confirmed request, DiskVibe creates a fresh, tool-free Copilot session.
 Manual requests send the **same immutable message instance** shown in the preview.
@@ -157,6 +197,19 @@ Both routes send analysis instructions and the same bounded JSON snapshot:
 
 A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
 masking and root choices), the question, and up to 6,000 characters of the earlier answer.
+
+**Explain changes with Copilot** is available only while comparing and always opens the same review dialog.
+It sends comparison instructions and a bounded JSON comparison:
+
+- Drive identifier, filesystem, capacity and scope; for both scans their capture time, scan method, status,
+  measured size, used and free space, file count and accounting rules, plus how many folders the saved scan kept.
+- The total changes in measured size, used space and file count, and every warning shown in the comparison bar.
+- Up to 100 folders with the largest changes (the scan root excluded), each with rounded before/after sizes,
+  the change, its status (grown, shrunk, new, removed or not recorded before), incomplete flag and the nearest
+  included ancestor (`includedIn`), plus a warning that nested changes overlap and must never be added together.
+
+Profile masking works as for summaries; there is no root option. A follow-up question resends exactly the
+comparison JSON the conversation already shared.
 
 No file contents, individual file names, or error-path details are included.
 The byte count is the actual UTF-8 message size. The token estimate uses roughly four
@@ -203,6 +256,11 @@ overlaps, native consent confirmation/cancellation, automatic summary opt-out/ca
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
 flags, drive-type icons and badges, storage classification (including hypervisor virtual disks), two-level map
 click targets, live theme switching, permission rejection and Copilot CLI discovery order.
+History tests cover saved scans surviving a new store instance without file names, largest-folder pruning and
+its ancestor closure, retention, deletion and the persisted save switch, damaged history files, comparison kinds
+with per-level change totals that add up exactly, unreadable folders reported as unknown rather than new or
+removed, comparability warnings, bounded and masked comparison messages, and the native compare, explain and
+history-window flows.
 They do not send scan data to an AI service or require a Copilot account.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with
@@ -210,6 +268,6 @@ administrator access; synthetic fixtures cannot establish real-drive scan times 
 
 Projects:
 
-- `src\DiskVibe.Core`: scanner, immutable approved-message contract, overlap/redaction logic.
-- `src\DiskVibe`: WPF UI, consent dialog, weighted interactive map, Copilot SDK adapter.
+- `src\DiskVibe.Core`: scanner, scan history and comparisons, immutable approved-message contract, overlap/redaction logic.
+- `src\DiskVibe`: WPF UI, consent dialog, scan history window, weighted interactive map, Copilot SDK adapter.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.
