@@ -264,7 +264,7 @@ public static partial class AnalysisPayloadBuilder
     private static AnalysisPayload BuildDistribution(ScanSnapshot snapshot, bool maskProfiles)
     {
         const int TopLevelLimit = 40, ExpandedAreas = 6, SubfolderLimit = 10;
-        var mask = new ProfileMask(maskProfiles);
+        var mask = ProfileMask.Create(maskProfiles);
         var root = snapshot.Root;
         var topLevel = BySize(snapshot.Folders.Where(f => f.Parent == root));
         var listed = topLevel.Where(f => f.RecursiveBytes > 0).Take(TopLevelLimit).ToArray();
@@ -286,11 +286,11 @@ public static partial class AnalysisPayloadBuilder
             profileNamesMasked = maskProfiles,
             topLevelFolders = areas.Select(area => new
             {
-                path = mask.Apply(area.Folder.Path), size = Size(area.Folder.RecursiveBytes),
+                path = mask(area.Folder.Path), size = Size(area.Folder.RecursiveBytes),
                 share = Share(area.Folder.RecursiveBytes, root.RecursiveBytes), fileCount = area.Folder.FileCount, incomplete = area.Folder.Incomplete,
                 subfolders = area.Shown is { Length: > 0 } shown ? shown.Select(f => new
                 {
-                    path = mask.Apply(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, area.Folder.RecursiveBytes),
+                    path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, area.Folder.RecursiveBytes),
                     fileCount = f.FileCount, incomplete = f.Incomplete
                 }) : null,
                 otherFolders = area.Subfolders is null ? null : Remainder(area.Subfolders.Except(area.Shown!), area.Folder.RecursiveBytes),
@@ -305,7 +305,7 @@ public static partial class AnalysisPayloadBuilder
 
     private static AnalysisPayload BuildCleanup(ScanSnapshot snapshot, bool maskProfiles)
     {
-        var mask = new ProfileMask(maskProfiles);
+        var mask = ProfileMask.Create(maskProfiles);
         long total = snapshot.Root.RecursiveBytes;
         var matched = CleanupLocations.Find(snapshot).Where(m => m.Folder.RecursiveBytes > 0)
             .OrderByDescending(m => m.Folder.RecursiveBytes).ThenBy(m => m.Folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -325,7 +325,7 @@ public static partial class AnalysisPayloadBuilder
                 .ToDictionary(c => c.Name, c => new { whatItIs = c.WhatItIs, safeStep = c.SafeStep }),
             candidates = listed.Select(m => new
             {
-                path = mask.Apply(m.Folder.Path), category = m.Category.Name, size = Size(m.Folder.RecursiveBytes),
+                path = mask(m.Folder.Path), category = m.Category.Name, size = Size(m.Folder.RecursiveBytes),
                 shareOfScan = Share(m.Folder.RecursiveBytes, total), fileCount = m.Folder.FileCount, incomplete = m.Folder.Incomplete
             })
         }, OmitNullJsonOptions);
@@ -338,7 +338,7 @@ public static partial class AnalysisPayloadBuilder
         var top = folder;
         while (top.Parent is { } parent) top = parent;
         if (!ReferenceEquals(top, snapshot.Root)) throw new ArgumentException("The folder does not belong to this scan.", nameof(folder));
-        var mask = new ProfileMask(maskProfiles);
+        var mask = ProfileMask.Create(maskProfiles);
         long size = folder.RecursiveBytes;
         var descendants = snapshot.Folders.Where(f => IsWithin(f, folder)).ToArray();
         var subfolders = BySize(descendants.Where(f => f.Parent == folder));
@@ -349,7 +349,7 @@ public static partial class AnalysisPayloadBuilder
         {
             var ancestor = entry.Parent!;
             while (ancestor != folder && !listed.Contains(ancestor)) ancestor = ancestor.Parent!;
-            return mask.Apply(ancestor.Path);
+            return mask(ancestor.Path);
         }
         var json = JsonSerializer.Serialize(new
         {
@@ -360,26 +360,26 @@ public static partial class AnalysisPayloadBuilder
             profileNamesMasked = maskProfiles,
             folder = new
             {
-                path = mask.Apply(folder.Path), size = Size(size), shareOfScan = Share(size, snapshot.Root.RecursiveBytes),
+                path = mask(folder.Path), size = Size(size), shareOfScan = Share(size, snapshot.Root.RecursiveBytes),
                 fileCount = folder.FileCount, incomplete = folder.Incomplete
             },
             subfolders = shown.Select(f => new
             {
-                path = mask.Apply(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
+                path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
                 fileCount = f.FileCount, incomplete = f.Incomplete
             }),
             otherFolders = Remainder(subfolders.Except(shown), size),
             filesDirectlyInside = DirectFiles(folder),
             largestNested = nested.Select(f => new
             {
-                path = mask.Apply(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
+                path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
                 fileCount = f.FileCount, incomplete = f.Incomplete, includedIn = IncludedIn(f)
             })
         }, OmitNullJsonOptions);
         return new(SelectedFolderInstructions + Environment.NewLine + json, json, shown.Length + nested.Length, maskProfiles)
         {
             Kind = AnalysisKind.SelectedFolder,
-            Subject = mask.Apply(folder.Path)
+            Subject = mask(folder.Path)
         };
     }
 
