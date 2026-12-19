@@ -2,36 +2,56 @@ using System.Globalization;
 
 namespace DiskVibe.Core;
 
-public enum FolderChangeKind { Unchanged, Grown, Shrunk, Added, Removed, NotRecordedBefore }
+public enum FolderChangeKind { Unchanged, Grown, Shrunk, Added, Removed, NotRecordedBefore, NotFound }
 
 /// <summary>How one folder's recursive size changed between a saved scan and the current scan.</summary>
 public sealed record FolderChange(string Path, FolderChangeKind Kind, long? Before, long After)
 {
-    /// <summary>For <see cref="FolderChangeKind.NotRecordedBefore"/>: the earlier size was at most this.</summary>
-    public long BeforeBound { get; init; }
-    /// <summary>Part of this folder could not be read in one of the scans.</summary>
+    /// <summary>
+    /// For <see cref="FolderChangeKind.NotRecordedBefore"/>: the earlier size was at most this. Null when not even that is known,
+    /// because the saved scan could not fully list the folder that held it.
+    /// </summary>
+    public long? BeforeBound { get; init; }
+    /// <summary>Part of this folder, or of the folder that decides how it is classified, could not be read in one of the scans.</summary>
     public bool Incomplete { get; init; }
-    /// <summary>Change in recursive size. For a folder not recorded before, the earlier size counts as zero, so this is an upper bound.</summary>
-    public long Delta => After - (Before ?? 0);
-    /// <summary>The size of the change the data guarantees; used to rank changes.</summary>
-    public long Significance => Kind == FolderChangeKind.NotRecordedBefore ? Math.Max(0, After - BeforeBound) : Math.Abs(Delta);
+    /// <summary>
+    /// Change in recursive size. For a folder not recorded before, the earlier size counts as zero, so this is an upper bound;
+    /// a folder that was not found because its current parent could not be fully listed counts as unchanged.
+    /// </summary>
+    public long Delta => Kind == FolderChangeKind.NotFound ? 0 : After - (Before ?? 0);
+    /// <summary>The size of the change the data guarantees; used to rank changes. Unknown changes rank zero.</summary>
+    public long Significance => Kind switch
+    {
+        FolderChangeKind.NotFound => 0,
+        FolderChangeKind.NotRecordedBefore => BeforeBound is { } bound ? Math.Max(0, After - bound) : 0,
+        _ => Math.Abs(Delta)
+    };
     /// <summary>The earlier size is only known to be between zero and <see cref="BeforeBound"/>.</summary>
     public bool IsApproximate => Kind == FolderChangeKind.NotRecordedBefore && BeforeBound > 0;
+    /// <summary>The scans cannot tell how this folder changed, because a folder that lists it could not be fully read.</summary>
+    public bool IsUnknown => Kind == FolderChangeKind.NotFound || (Kind == FolderChangeKind.NotRecordedBefore && BeforeBound is null);
 
     public string BeforeText(IFormatProvider? provider = null) => Kind switch
     {
         FolderChangeKind.Added => "none",
-        FolderChangeKind.NotRecordedBefore when BeforeBound > 0 => "≤ " + ByteSize.Format(BeforeBound, provider),
+        FolderChangeKind.NotRecordedBefore when BeforeBound is null => "unknown",
+        FolderChangeKind.NotRecordedBefore when BeforeBound > 0 => "≤ " + ByteSize.Format(BeforeBound.Value, provider),
         _ => ByteSize.Format(Before ?? 0, provider)
     };
 
-    public string AfterText(IFormatProvider? provider = null) => Kind == FolderChangeKind.Removed ? "none" : ByteSize.Format(After, provider);
+    public string AfterText(IFormatProvider? provider = null) => Kind switch
+    {
+        FolderChangeKind.Removed => "none",
+        FolderChangeKind.NotFound => "unknown",
+        _ => ByteSize.Format(After, provider)
+    };
 
     public string ChangeText(IFormatProvider? provider = null)
     {
         if (Kind == FolderChangeKind.Unchanged) return "no change";
+        if (IsUnknown) return "unknown";
         if (!IsApproximate) return SizeChange.Format(Delta, provider);
-        string low = SizeChange.Format(After - BeforeBound, provider), high = SizeChange.Format(After, provider);
+        string low = SizeChange.Format(After - BeforeBound!.Value, provider), high = SizeChange.Format(After, provider);
         return low == high ? "≈ " + high : $"{low} to {high}";
     }
 
@@ -41,7 +61,9 @@ public sealed record FolderChange(string Path, FolderChangeKind Kind, long? Befo
         FolderChangeKind.Shrunk => "shrunk",
         FolderChangeKind.Added => "new",
         FolderChangeKind.Removed => "removed",
+        FolderChangeKind.NotRecordedBefore when BeforeBound is null => "earlier size unknown",
         FolderChangeKind.NotRecordedBefore => "not recorded before",
+        FolderChangeKind.NotFound => "not found, folder not fully readable",
         _ => "unchanged"
     };
 }
@@ -67,7 +89,8 @@ public static class SizeChange
 /// <summary>
 /// Compares the current scan, whose whole folder tree is in memory, with a saved scan of the same scope. Current sizes are exact.
 /// Earlier sizes are exact for recorded folders, known to be absent when the nearest recorded ancestor kept all of its subfolders,
-/// and otherwise known only to be at most the saved scan's recording threshold.
+/// otherwise at most the saved scan's recording threshold, and unknown when the saved scan could not fully list that ancestor.
+/// A recorded folder the current scan did not find counts as removed only when its nearest current ancestor was fully listed.
 /// </summary>
 public sealed class ScanComparison
 {
@@ -143,20 +166,21 @@ public sealed class ScanComparison
         {
             if (!_matched.TryGetValue(ancestor, out int anchor)) continue;
             var recorded = _baseline.Folders[anchor];
-            // The nearest recorded ancestor kept every subfolder, so neither this folder nor its unrecorded parents existed then.
+            // The saved scan could not fully list the nearest recorded ancestor, so it cannot tell whether this folder existed.
+            if (recorded.ListingIncomplete)
+                return new(folder.Path, FolderChangeKind.NotRecordedBefore, null, folder.RecursiveBytes) { Incomplete = true };
+            // The ancestor kept every subfolder, so neither this folder nor its unrecorded parents existed then.
             if (recorded.UnrecordedFolders == 0)
                 return new(folder.Path, FolderChangeKind.Added, null, folder.RecursiveBytes) { Incomplete = folder.Incomplete };
             return new(folder.Path, FolderChangeKind.NotRecordedBefore, null, folder.RecursiveBytes)
             {
                 BeforeBound = Math.Min(Baseline.RecordedThreshold, recorded.UnrecordedBytes),
-                Incomplete = folder.Incomplete
+                // A partly unreadable unrecorded subfolder may have held more than was counted.
+                Incomplete = folder.Incomplete || recorded.UnrecordedIncomplete
             };
         }
-        return new(folder.Path, FolderChangeKind.NotRecordedBefore, null, folder.RecursiveBytes)
-        {
-            BeforeBound = Baseline.RecordedThreshold,
-            Incomplete = folder.Incomplete
-        };
+        // Unreachable for comparisons made by Create, which always match the roots.
+        return new(folder.Path, FolderChangeKind.NotRecordedBefore, null, folder.RecursiveBytes) { Incomplete = true };
     }
 
     /// <summary>Change in bytes of files directly inside the folder, or null when the folder was not recorded before.</summary>
@@ -164,10 +188,10 @@ public sealed class ScanComparison
         _matched.TryGetValue(folder, out int index) ? folder.DirectBytes - _baseline.Folders[index].DirectBytes : null;
 
     /// <summary>Recorded subfolders of the folder that the current scan did not find, largest first.</summary>
-    public IReadOnlyList<FolderChange> RemovedChildren(FolderEntry folder)
+    public IReadOnlyList<FolderChange> MissingChildren(FolderEntry folder)
     {
         if (!_matched.TryGetValue(folder, out int index) || _childrenOf[index] is not { } children) return [];
-        return children.Where(child => _currentOf[child] is null).Select(Removed)
+        return children.Where(child => _currentOf[child] is null).Select(Missing)
             .OrderByDescending(change => change.Before).ThenBy(change => change.Path, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
@@ -177,10 +201,18 @@ public sealed class ScanComparison
         _matched.Add(folder, index);
     }
 
-    private FolderChange Removed(int index)
+    /// <summary>A recorded folder the current scan did not find: removed, unless the folder that would list it could not be fully read now.</summary>
+    private FolderChange Missing(int index)
     {
         var folder = _baseline.Folders[index];
-        return new(folder.Path, FolderChangeKind.Removed, folder.RecursiveBytes, 0) { Incomplete = folder.Incomplete };
+        int shared = folder.Parent;
+        // The roots always match, so this ends at the nearest folder both scans contain.
+        while (_currentOf[shared] is null) shared = _baseline.Folders[shared].Parent;
+        bool unreadable = _currentOf[shared]!.ListingIncomplete;
+        return new(folder.Path, unreadable ? FolderChangeKind.NotFound : FolderChangeKind.Removed, folder.RecursiveBytes, 0)
+        {
+            Incomplete = folder.Incomplete || unreadable
+        };
     }
 
     private List<FolderChange> FindLargest(int count, CancellationToken ct)
@@ -196,7 +228,7 @@ public sealed class ScanComparison
             if (smallestFirst.Count < count) smallestFirst.Enqueue(change, change);
             else if (order.Compare(change, smallestFirst.Peek()) > 0) smallestFirst.EnqueueDequeue(change, change);
         }
-        for (int i = 1; i < _baseline.Folders.Count; i++) Offer(_currentOf[i] is { } folder ? ChangeOf(folder) : Removed(i));
+        for (int i = 1; i < _baseline.Folders.Count; i++) Offer(_currentOf[i] is { } folder ? ChangeOf(folder) : Missing(i));
         int visited = 0;
         foreach (var folder in Current.Folders)
         {

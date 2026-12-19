@@ -310,7 +310,7 @@
                     </StackPanel>
                 </Grid>
 
-                <Border Grid.Row="2" x:Name="HistoryBar" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                <Border Grid.Row="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
                         CornerRadius="8" Padding="14,10" Margin="0,0,0,14" Visibility="{Binding ShowHistoryBar, Converter={StaticResource VisibleWhenTrue}}">
                     <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

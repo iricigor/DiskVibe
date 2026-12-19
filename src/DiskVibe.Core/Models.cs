@@ -67,6 +67,11 @@ public sealed class FolderEntry(string path, FolderEntry? parent)
     public long DirectFileCount { get; internal set; }
     public long FileCount { get; internal set; }
     public bool Incomplete { get; internal set; }
+    /// <summary>
+    /// An entry of this folder itself could not be read while listing it, so subfolders or files may be missing from it.
+    /// Unlike <see cref="Incomplete"/>, it is not inherited from subfolders.
+    /// </summary>
+    public bool ListingIncomplete { get; internal set; }
 }
 
 public sealed record ScanIssue(string Path, string Reason);

@@ -169,7 +169,7 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(FolderChangeKind.Unchanged, comparison.ChangeOf(Folder(after, @"Users\alice\Cache")).Kind);
         var projects = Folder(after, "Projects");
         Assert.Equal((FolderChangeKind.Shrunk, 210L, 10L), Describe(comparison.ChangeOf(projects)));
-        var removed = Assert.Single(comparison.RemovedChildren(projects));
+        var removed = Assert.Single(comparison.MissingChildren(projects));
         Assert.Equal((@"Q:\Projects\old", FolderChangeKind.Removed, 200L, -200L), (removed.Path, removed.Kind, removed.Before!.Value, removed.Delta));
         Assert.Equal("\u2212200 B", removed.ChangeText());
 
@@ -177,7 +177,7 @@ public sealed class HistoryTests : IDisposable
         foreach (var folder in new[] { after.Root, users, Folder(after, @"Users\alice"), projects })
         {
             long children = after.Folders.Where(f => f.Parent == folder).Sum(f => comparison.ChangeOf(f).Delta)
-                + comparison.RemovedChildren(folder).Sum(c => c.Delta) + comparison.DirectChange(folder)!.Value;
+                + comparison.MissingChildren(folder).Sum(c => c.Delta) + comparison.DirectChange(folder)!.Value;
             Assert.Equal(comparison.ChangeOf(folder).Delta, children);
         }
         Assert.Equal(10, comparison.DirectChange(after.Root));
@@ -208,18 +208,48 @@ public sealed class HistoryTests : IDisposable
 
         // Big kept "keep" but not its two smaller subfolders, so their earlier sizes are only bounded.
         var small = comparison.ChangeOf(Folder(after, @"Big\small"));
-        Assert.Equal((FolderChangeKind.NotRecordedBefore, 50L, 2_000L), (small.Kind, small.BeforeBound, small.After));
+        Assert.Equal((FolderChangeKind.NotRecordedBefore, (long?)50, 2_000L), (small.Kind, small.BeforeBound, small.After));
         Assert.Equal(("≤ 50 B", "+1.9 KiB to +2 KiB", 1_950L),
             (small.BeforeText(CultureInfo.InvariantCulture), small.ChangeText(CultureInfo.InvariantCulture), small.Significance));
+        // The unrecorded "gone" was partly unreadable, so the bound may be too low: the row is marked partial.
+        Assert.True(small.Incomplete);
         // Exact kept all of its subfolders, so a folder that is not in the saved scan is new.
         var fresh = comparison.ChangeOf(Folder(after, @"Exact\fresh"));
         Assert.Equal((FolderChangeKind.Added, 64L), (fresh.Kind, fresh.Delta));
         Assert.True(comparison.ChangeOf(Folder(after, "Exact")).Incomplete);
-        Assert.Empty(comparison.RemovedChildren(Folder(after, "Big")));
+        Assert.Empty(comparison.MissingChildren(Folder(after, "Big")));
 
         var newer = ScanComparison.Create(after with { CapturedAt = new DateTimeOffset(2026, 11, 1, 9, 0, 0, TimeSpan.Zero) }, store.Load(saved));
         Assert.Contains(newer.Warnings, w => w.Contains("newer than this scan"));
         Assert.Throws<ArgumentException>(() => ScanComparison.Create(Tree(@"R:\", [("A", 1)], volume: Drive with { Root = @"R:\" }), store.Load(saved)));
+    }
+
+    [Fact]
+    public void FoldersThatCouldNotBeListedMakeChangesUnknownInsteadOfNewOrRemoved()
+    {
+        // Foo could not be listed by the saved scan; Bar cannot be listed now. Baz was readable both times.
+        var before = Tree(@"Q:\", [("Foo", 0), (@"Bar\Old", 500), (@"Baz\kept", 10)], errors: 1, unreadable: ["Foo"],
+            captured: new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
+        var after = Tree(@"Q:\", [(@"Foo\Big", 1_000), ("Bar", 0), (@"Baz\kept", 10), (@"Baz\fresh", 20)], errors: 1, unreadable: ["Bar"],
+            captured: new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));
+        var store = new ScanHistoryStore(HistoryFolder);
+        var saved = store.Load(store.Save(before)!);
+        Assert.True(saved.Folders.Single(f => f.Path == @"Q:\Foo").ListingIncomplete);
+        Assert.False(saved.Folders[0].ListingIncomplete);
+        var comparison = ScanComparison.Create(after, saved);
+
+        var big = comparison.ChangeOf(Folder(after, @"Foo\Big"));
+        Assert.Equal((FolderChangeKind.NotRecordedBefore, (long?)null, true), (big.Kind, big.BeforeBound, big.Incomplete));
+        Assert.Equal(("unknown", "unknown", "earlier size unknown", 0L), (big.BeforeText(), big.ChangeText(), big.StatusText, big.Significance));
+        var old = Assert.Single(comparison.MissingChildren(Folder(after, "Bar")));
+        Assert.Equal((FolderChangeKind.NotFound, true, 0L), (old.Kind, old.Incomplete, old.Delta));
+        Assert.Equal(("500 B", "unknown", "unknown"), (old.BeforeText(), old.AfterText(), old.ChangeText()));
+        var fresh = comparison.ChangeOf(Folder(after, @"Baz\fresh"));
+        Assert.Equal((FolderChangeKind.Added, false), (fresh.Kind, fresh.Incomplete));
+        // The unreadable folders keep their counted change, marked partial; unknown changes are never ranked.
+        Assert.Equal((FolderChangeKind.Grown, true), (comparison.ChangeOf(Folder(after, "Foo")).Kind, comparison.ChangeOf(Folder(after, "Foo")).Incomplete));
+        Assert.True(comparison.ChangeOf(Folder(after, "Bar")).Incomplete);
+        Assert.Equal([@"Q:\Foo", @"Q:\Bar", @"Q:\Baz", @"Q:\Baz\fresh"], comparison.LargestChanges.Select(c => c.Path));
     }
 
     [Fact]
@@ -269,8 +299,9 @@ public sealed class HistoryTests : IDisposable
         snapshot.Folders.Single(f => f.Path == Path.Combine(snapshot.Scope, relative));
 
     /// <summary>Builds a scan result from relative folder paths and the bytes of files directly inside them.</summary>
+    /// <param name="unreadable">Folders whose own listing failed, as when Standard enumeration is denied access.</param>
     private static ScanSnapshot Tree(string scope, (string Path, long Direct)[] folders, string method = Standard, long errors = 0,
-        string[]? incomplete = null, VolumeInfo? volume = null, DateTimeOffset? captured = null)
+        string[]? incomplete = null, VolumeInfo? volume = null, DateTimeOffset? captured = null, string[]? unreadable = null)
     {
         var root = new FolderEntry(scope, null);
         var all = new Dictionary<string, FolderEntry>(StringComparer.OrdinalIgnoreCase) { [""] = root };
@@ -287,6 +318,7 @@ public sealed class HistoryTests : IDisposable
             folder.DirectFileCount = direct > 0 ? 1 : 0;
         }
         foreach (var path in incomplete ?? []) Get(path).Incomplete = true;
+        foreach (var path in unreadable ?? []) Get(path).Incomplete = Get(path).ListingIncomplete = true;
         foreach (var folder in all.Values.OrderByDescending(f => f.Depth))
         {
             folder.RecursiveBytes += folder.DirectBytes;

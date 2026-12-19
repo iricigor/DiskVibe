@@ -485,7 +485,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (_comparison is { } comparison)
         {
             var baseline = comparison.Baseline;
-            string files = comparison.FileCountChange == 0 ? "same number of files" : $"{SizeChange.FormatCount(comparison.FileCountChange)} files";
+            string files = comparison.FileCountChange == 0 ? "same number of files"
+                : $"{SizeChange.FormatCount(comparison.FileCountChange)} {(Math.Abs(comparison.FileCountChange) == 1 ? "file" : "files")}";
             HistoryText = $"Compared with the scan from {baseline.CapturedAt.LocalDateTime:g}: "
                 + $"{ByteSize.Format(baseline.MeasuredBytes)} → {ByteSize.Format(snapshot.Root.RecursiveBytes)} found ({SizeChange.Format(comparison.MeasuredChange)}), "
                 + $"{files}, used space {SizeChange.Format(comparison.UsedChange)}.";
@@ -514,16 +515,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_currentFolder is not { } folder) return "";
         string text;
-        if (folder.Parent is null) text = "Each row shows how that folder changed; removed folders are listed last.";
+        if (folder.Parent is null) text = "Each row shows how that folder changed; folders no longer found are listed last.";
         else
         {
             var change = comparison.ChangeOf(folder);
             text = change.Kind switch
             {
                 FolderChangeKind.Added => $"{folder.Name} is new since the saved scan: {change.ChangeText()}.",
+                FolderChangeKind.NotRecordedBefore when change.IsUnknown =>
+                    $"{folder.Name} is not in the saved scan, which could not fully read the folder holding it, so its earlier size is unknown; it now holds {change.AfterText()}.",
                 FolderChangeKind.NotRecordedBefore => $"{folder.Name} was too small to be recorded in the saved scan ({change.BeforeText()}); it now holds {change.AfterText()}.",
                 _ => $"{folder.Name}: {change.BeforeText()} → {change.AfterText()} ({change.ChangeText()})."
             };
+            if (change.Incomplete) text += " Partly unreadable in one of the scans, so this change may come from unreadable areas.";
         }
         if (comparison.DirectChange(folder) is { } direct and not 0) text += $" Files directly inside: {SizeChange.Format(direct)}.";
         return text;
@@ -629,10 +633,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (children[i].Name.Contains(Search, StringComparison.OrdinalIgnoreCase))
                 rows.Add(new(children[i], ColorFor(i)) { Change = comparison?.ChangeOf(children[i]) });
         // Folders the saved scan recorded here but this scan did not find; they are listed, not navigable.
-        foreach (var removed in comparison?.RemovedChildren(_currentFolder) ?? [])
+        foreach (var missing in comparison?.MissingChildren(_currentFolder) ?? [])
         {
-            var gone = new FolderEntry(removed.Path, _currentFolder);
-            if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = removed });
+            var gone = new FolderEntry(missing.Path, _currentFolder);
+            if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = missing });
         }
         Rows = rows;
         Notify(nameof(Rows));
@@ -641,10 +645,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void Root_Click(object sender, RoutedEventArgs e) { if (_snapshot is { } scan) Navigate(scan.Root); }
     private void Up_Click(object sender, RoutedEventArgs e) { if (_currentFolder?.Parent is { } parent) Navigate(parent); }
-    private void OpenFolder_Click(object sender, RoutedEventArgs e) { if (FolderGrid.SelectedItem is FolderRow { IsRemoved: false } row) Navigate(row.Folder); }
+    private void OpenFolder_Click(object sender, RoutedEventArgs e) { if (FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) Navigate(row.Folder); }
     private void FolderGrid_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject source && FindRow(source) && FolderGrid.SelectedItem is FolderRow { IsRemoved: false } row) Navigate(row.Folder);
+        if (e.OriginalSource is DependencyObject source && FindRow(source) && FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) Navigate(row.Folder);
     }
     internal static bool FindRow(DependencyObject source)
     {
@@ -658,7 +662,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
     private void FolderGrid_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && FolderGrid.SelectedItem is FolderRow { IsRemoved: false } row) { Navigate(row.Folder); e.Handled = true; }
+        if (e.Key == Key.Enter && FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) { Navigate(row.Folder); e.Handled = true; }
         else if (e.Key == Key.Back && _currentFolder?.Parent is { } parent) { Navigate(parent); e.Handled = true; }
     }
 
@@ -1034,16 +1038,22 @@ public sealed record FolderRow(FolderEntry Folder, Brush Color)
 {
     /// <summary>How the folder changed since the saved scan being compared with; null when not comparing.</summary>
     public FolderChange? Change { get; init; }
-    public bool IsRemoved => Change?.Kind == FolderChangeKind.Removed;
-    public string Name => Folder.Name + (IsRemoved ? " (removed)" : "") + (Folder.Incomplete || Change?.Incomplete == true ? " (partial)" : "");
+    /// <summary>A folder from the saved scan that this scan did not find: removed, or not found because its folder could not be fully read.</summary>
+    public bool IsMissing => Change?.Kind is FolderChangeKind.Removed or FolderChangeKind.NotFound;
+    public string Name => Folder.Name + Change?.Kind switch
+    {
+        FolderChangeKind.Removed => " (removed)",
+        FolderChangeKind.NotFound => " (not found)",
+        _ => ""
+    } + (Folder.Incomplete || Change?.Incomplete == true ? " (partial)" : "");
     public string Path => Folder.Path;
     public long RecursiveBytes => Folder.RecursiveBytes;
     public long DirectBytes => Folder.DirectBytes;
     public long FileCount => Folder.FileCount;
-    public string RecursiveLabel => IsRemoved ? "—" : ByteSize.Format(RecursiveBytes);
+    public string RecursiveLabel => IsMissing ? "—" : ByteSize.Format(RecursiveBytes);
     public string DirectLabel => ByteSize.Format(DirectBytes);
     public string BeforeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? "—" : Change.BeforeText();
-    public long BeforeBytes => Change is null ? 0 : Change.Before ?? Change.BeforeBound;
+    public long BeforeBytes => Change is null ? 0 : Change.Before ?? Change.BeforeBound ?? 0;
     public string ChangeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? Change.ChangeText() + " (new)" : Change.ChangeText();
     public long ChangeBytes => Change?.Delta ?? 0;
 }

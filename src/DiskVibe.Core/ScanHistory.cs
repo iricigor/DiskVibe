@@ -42,10 +42,14 @@ public sealed record SavedScanInfo
 /// <summary>One recorded folder. <see cref="Parent"/> is the index of an earlier entry; the root is entry 0, with parent -1.</summary>
 public sealed record SavedFolder(string Path, int Parent, long RecursiveBytes, long DirectBytes, long FileCount, bool Incomplete = false)
 {
+    /// <summary>An entry of this folder itself could not be read, so subfolders may be missing from the saved scan.</summary>
+    public bool ListingIncomplete { get; init; }
     /// <summary>Total recursive size of the immediate subfolders that were too small to be recorded.</summary>
     public long UnrecordedBytes { get; init; }
     /// <summary>Number of immediate subfolders that were too small to be recorded.</summary>
     public int UnrecordedFolders { get; init; }
+    /// <summary>Part of an unrecorded subfolder could not be read, so <see cref="UnrecordedBytes"/> may be too low.</summary>
+    public bool UnrecordedIncomplete { get; init; }
 }
 
 public sealed class SavedScan
@@ -254,17 +258,21 @@ public sealed partial class ScanHistoryStore
         for (int i = 0; i < ordered.Length; i++) index.Add(ordered[i], i);
         var unrecordedBytes = new long[ordered.Length];
         var unrecordedFolders = new int[ordered.Length];
+        var unrecordedIncomplete = new bool[ordered.Length];
         if (ordered.Length < all.Count)
             foreach (var folder in all)
                 if (folder.Parent is { } parent && !index.ContainsKey(folder) && index.TryGetValue(parent, out int owner))
                 {
                     unrecordedBytes[owner] += folder.RecursiveBytes;
                     unrecordedFolders[owner]++;
+                    unrecordedIncomplete[owner] |= folder.Incomplete;
                 }
         return ordered.Select((f, i) => new SavedFolder(f.Path, f.Parent is null ? -1 : index[f.Parent], f.RecursiveBytes, f.DirectBytes, f.FileCount, f.Incomplete)
         {
+            ListingIncomplete = f.ListingIncomplete,
             UnrecordedBytes = unrecordedBytes[i],
-            UnrecordedFolders = unrecordedFolders[i]
+            UnrecordedFolders = unrecordedFolders[i],
+            UnrecordedIncomplete = unrecordedIncomplete[i]
         }).ToArray();
     }
 

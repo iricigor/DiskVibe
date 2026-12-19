@@ -329,7 +329,7 @@ public sealed class NativeUiTests
 
         var cacheFolder = after.Folders.Single(f => f.Path == cache);
         main.Navigate(cacheFolder);
-        var removed = Assert.Single(main.Rows, r => r.IsRemoved);
+        var removed = Assert.Single(main.Rows, r => r.IsMissing);
         Assert.Equal(("folder-0 (removed)", "—", -300L), (removed.Name, removed.RecursiveLabel, removed.ChangeBytes));
         Assert.Contains("Files directly inside", main.ComparisonDetail);
         // Removed folders are listed but cannot be opened.
