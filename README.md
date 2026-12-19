@@ -36,7 +36,9 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    Icons reflect the storage detected without administrator rights: NVMe SSD, SSD, hard disk, USB drive,
    SD card, virtual disk, network drive or optical drive. The Windows drive carries a Windows logo; Dev Drives
    (detectable only when running as administrator) show `</>`. Drives with less than 15% free turn amber with
-   a warning badge. **Properties** opens the drive's Windows properties.
+   a warning badge. **Properties** opens the drive's Windows properties. **Monitor performance**, next to
+   **Refresh**, shows live activity for each physical disk before and during scans (see
+   [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
@@ -68,6 +70,37 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
+
+### Disk activity monitor
+
+**Monitor performance** is optional and off by default. While it is on, DiskVibe reads the local Windows
+PhysicalDisk performance counters once per second (the source Performance Monitor uses; no administrator
+access needed) and shows one row per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`, with its
+storage type:
+
+- **Active time** (%): the share of the last second in which the disk had at least one request in progress
+  (100 − `% Idle Time`). 100% means continuously busy, not that the disk reached its maximum speed.
+- **Read** and **Write** in bytes per second (binary units such as MiB/s), **I/O operations** (completed requests per
+  second) and **Response time** (average milliseconds per request), with a one-minute active-time graph.
+
+Drive letters on the same physical disk share one row because they share its activity; they are not independent
+devices. A virtual disk (VHD/VHDX) is a file stored on another disk, so its activity also appears on that disk.
+Network and optical drives have no row. A value Windows does not report is shown as `n/a`, and unavailable or
+denied counters are explained with their PDH status code instead of being shown as zero activity.
+
+The **DiskVibe** line is this app's own I/O across all drives, from Windows process I/O counters: read, write, and
+other (directory listings and device requests). It includes reads served from the file cache and excludes writes
+Windows makes later on DiskVibe's behalf, such as folder timestamp updates, so it is not a share of any disk's activity.
+Windows reports per-app activity per disk only to administrator tracing tools such as Resource Monitor, which
+DiskVibe does not use.
+
+Monitoring stays available during a scan: the results page has its own **Monitor performance** button, and the live
+panel takes the place of the still-empty space map. Samples taken during a scan are shaded and the scanned drive's
+disk is marked. When the scan completes, is cancelled or fails, DiskVibe keeps a local **activity report**: drive,
+scan method, outcome, duration, the average and peak of each metric for every disk, and DiskVibe's I/O during the
+scan. **View report** and **Copy report** show it as plain text, for example to compare scan methods. Monitoring
+adds one small counter query per second on a background thread and keeps one minute of history per disk. Nothing
+is uploaded and no AI is involved.
 
 ### Scan methods and accounting
 
@@ -116,6 +149,43 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
   Directory chains are bounded to 1024 levels and paths to 32,760 characters.
 - Results live in memory. There is no background scanning, telemetry from DiskVibe, cleanup,
   deletion, shell execution, backup management or synchronization.
+
+### Why a disk can be 100% busy during a scan
+
+Standard enumeration lists every folder. On a first scan, the file system has to read folder metadata that is not in
+the Windows cache yet, using many small, scattered reads, so the scanned disk can stay busy up to 100% of the time. That is
+expected, not a fault: DiskVibe reads only directory listings, never file contents. Measured with the monitor on one PC
+(Standard enumeration; averages of one-second samples; the "repeat" rows rescanned immediately afterwards):
+
+| Drive | Folders / files | Duration | Active time, avg / peak | Read | Write | I/O per s | Response |
+|---|---|---|---|---|---|---|---|
+| NTFS hard disk, idle | – | – | 2% / 32% | 0 B/s | 78 KiB/s | 6 | 0.7 ms |
+| NTFS hard disk | 20,789 / 257,870 | 150 s | 98% / 100% | 980 KiB/s | 961 KiB/s | 250 | 11 ms |
+| NTFS hard disk, repeat | same | 2.3 s | 13% / 13% | 89 KiB/s | 234 KiB/s | 33 | 9.4 ms |
+| NTFS SATA SSD (Windows drive) | 258,822 / 906,356 | 59 s | 82% / 98% | 19.6 MiB/s | 34.4 MiB/s | 5,690 | 0.3 ms |
+| NTFS SATA SSD, repeat | same | 19 s | 26% / 71% | 3.2 MiB/s | 28.7 MiB/s | 3,853 | 0.2 ms |
+
+- **Hard disks are hit hardest.** Each small read waits for the heads to move, so the disk stays 98–100% busy while
+  moving only about 1 MiB/s, and every other app's disk requests wait longer (11 ms on average, peaks above 100 ms).
+  An SSD handles thousands of these reads per second and finishes much sooner.
+- **The cache decides most of the cost.** Repeating a scan right away read the same metadata from memory: the hard
+  disk scan took 2.3 s instead of 150 s.
+- **Windows can write during a read-only scan.** DiskVibe writes nothing, but listing a folder lets Windows update its
+  last-access time on NTFS volumes where last-access updates are enabled (`fsutil behavior query disablelastaccess`).
+  After the hard disk scan, 80 of 105 sampled folders had a last-access time equal to the scan start and unchanged
+  last-write times. On the Windows SSD, each scan, repeats included, also caused 20–40 MiB/s of metadata writes
+  flushed by the Windows cache manager and charged to no process. Naming the exact metadata needs an administrator
+  trace, such as Resource Monitor's Disk tab.
+- **Virtual disks load their host.** Scanning a ReFS VHDX stored on the hard disk kept both the virtual disk and the
+  hard disk 100% busy, with 42 ms average response, until the scan was cancelled after 680 s.
+- **Fast NTFS MFT scan** reads the MFT in large sequential 4 MiB reads and lists no folders, so it is expected to keep
+  the disk busy for a shorter time at high throughput without last-access updates. It needs administrator access and
+  was not measured here. To compare on your PC, turn on monitoring, scan once with each method, and compare the
+  copied activity reports.
+
+Scanner behavior is unchanged. Options that this evidence supports evaluating, with measurements, before any
+change: background (low) I/O priority for scan reads so other apps' requests go first on a busy disk, a single
+directory worker on hard disks, and avoiding last-access updates during Standard enumeration.
 
 ### Optional Copilot setup
 
@@ -200,6 +270,10 @@ empty folders, cancellation, bounded top-100 summaries, profile redaction, direc
 overlaps, native consent confirmation/cancellation, automatic summary opt-out/cancellation,
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
 flags, two-level map click targets, live theme switching, permission rejection and Copilot CLI discovery order.
+Disk activity tests read the live PhysicalDisk counters (or require an explained PDH failure instead of zeros),
+check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
+average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,
+bound the monitor's history, and cover the start-page toggle, error notice, graph drawing and narrow layout.
 They do not send scan data to an AI service or require a Copilot account.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with
@@ -207,6 +281,7 @@ administrator access; synthetic fixtures cannot establish real-drive scan times 
 
 Projects:
 
-- `src\DiskVibe.Core`: scanner, immutable approved-message contract, overlap/redaction logic.
-- `src\DiskVibe`: WPF UI, consent dialog, weighted interactive map, Copilot SDK adapter.
+- `src\DiskVibe.Core`: scanner, immutable approved-message contract, overlap/redaction logic, disk activity
+  sampling and scan activity reports.
+- `src\DiskVibe`: WPF UI, consent dialog, weighted interactive map, disk activity monitor, Copilot SDK adapter.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.

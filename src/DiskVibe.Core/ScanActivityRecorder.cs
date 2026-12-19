@@ -74,7 +74,8 @@ public sealed class ScanActivityRecorder(string root, string method, TimeSpan sa
             _read.Add(disk.ReadBytesPerSecond);
             _write.Add(disk.WriteBytesPerSecond);
             _transfers.Add(disk.TransfersPerSecond);
-            _response.Add(disk.ResponseMilliseconds);
+            // Weighted by requests, so idle seconds (no requests, 0 ms) do not lower the average per request.
+            _response.Add(disk.ResponseMilliseconds, disk.TransfersPerSecond ?? 1);
         }
 
         public DiskScanActivity Summarize(string root) => new(_latest.Label, _latest.Holds(root))
@@ -87,17 +88,18 @@ public sealed class ScanActivityRecorder(string root, string method, TimeSpan sa
     private sealed class Accumulator
     {
         private int _count;
-        private double _sum, _peak;
+        private double _sum, _weight, _peak;
 
-        public void Add(double? value)
+        public void Add(double? value, double weight = 1)
         {
-            if (value is not { } v) return;
+            if (value is not { } v || weight <= 0) return;
             _count++;
-            _sum += v;
+            _sum += v * weight;
+            _weight += weight;
             _peak = Math.Max(_peak, v);
         }
 
-        public MetricSummary? Summary => _count == 0 ? null : new(_count, _sum / _count, _peak);
+        public MetricSummary? Summary => _count == 0 ? null : new(_count, _sum / _weight, _peak);
     }
 }
 
@@ -126,7 +128,7 @@ public sealed record ScanActivityReport(
             string prefix = disk is null ? $"The disk holding {Drive} was not identified. Busiest disk: " : "";
             disk ??= Disks.MaxBy(d => d.Active?.Average ?? -1)!;
             return $"{prefix}{disk.Label}: active time {Describe(disk.Active, ActivityFormat.Percent)}; " +
-                $"read {Describe(disk.Read, ActivityFormat.Rate)}; response {Describe(disk.Response, ActivityFormat.Milliseconds)}.";
+                $"read {Describe(disk.Read, ActivityFormat.Rate)}; response {ResponseText(disk)}.";
         }
     }
 
@@ -149,7 +151,7 @@ public sealed record ScanActivityReport(
             text.AppendLine($"  Read: {Describe(disk.Read, ActivityFormat.Rate)}");
             text.AppendLine($"  Write: {Describe(disk.Write, ActivityFormat.Rate)}");
             text.AppendLine($"  I/O operations: {Describe(disk.Transfers, ActivityFormat.PerSecond)}");
-            text.AppendLine($"  Response time: {Describe(disk.Response, ActivityFormat.Milliseconds)}");
+            text.AppendLine($"  Response time: {ResponseText(disk)}");
         }
         if (Notes.Count > 0) text.AppendLine();
         foreach (var note in Notes) text.AppendLine($"Note: {note}");
@@ -166,4 +168,8 @@ public sealed record ScanActivityReport(
 
     private static string Describe(MetricSummary? metric, Func<double?, string> format)
         => metric is null ? "not reported" : $"average {format(metric.Average)}, peak {format(metric.Peak)}";
+
+    /// <summary>A disk that served no requests has no response time to report.</summary>
+    private static string ResponseText(DiskScanActivity disk) => disk.Response is null && disk.Transfers is { Peak: 0 }
+        ? "no requests" : Describe(disk.Response, ActivityFormat.Milliseconds);
 }

@@ -16,7 +16,7 @@ public partial class DiskActivityPanel : UserControl
 
         Each row is one physical disk. Drive letters on the same disk are listed together because they share its activity; they are not independent devices. A virtual disk (VHD or VHDX) is an image file on another disk, so its activity also appears on that disk. Network and optical drives have no local disk row.
 
-        Whole-disk values include every app and Windows itself. The DiskVibe line shows this app's own I/O for the whole process, across all drives, from Windows process I/O counters. It includes reads served from the file cache and directory listings (other), so it is not physical disk traffic. Windows reports per-app activity per disk only to administrator tracing tools such as Resource Monitor, so DiskVibe does not split its own I/O by disk.
+        Whole-disk values include every app and Windows itself. The DiskVibe line shows this app's own I/O for the whole process, across all drives, from Windows process I/O counters. It includes reads served from the file cache and directory listings (other), and it cannot include writes Windows makes later on DiskVibe's behalf, such as updated folder access times, so it is not physical disk traffic. Windows reports per-app activity per disk only to administrator tracing tools such as Resource Monitor, so DiskVibe does not split its own I/O by disk.
 
         A value Windows does not report is shown as n/a, never as zero. Samples taken during a scan are shaded on the graphs. When the scan ends, DiskVibe keeps a local report with the scan method, duration, and the average and peak values of each disk. Copy it to compare scan methods or share it yourself.
         """;

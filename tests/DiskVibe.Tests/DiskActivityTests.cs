@@ -63,6 +63,18 @@ public sealed class DiskActivityTests
             Assert.Empty(tooShort.Disks);
             Assert.Contains("before the first disk sample", tooShort.Headline);
             Assert.Contains("not reported by Windows", tooShort.ToText());
+
+            // Response time is an average per request, so idle seconds (no requests, reported as 0 ms) do not lower it.
+            var weighted = new ScanActivityRecorder(@"C:\", "Standard enumeration (2 workers)", TimeSpan.FromSeconds(1));
+            weighted.Add(Sample(Disk("0 C:", 90, 0, response: 2) with { TransfersPerSecond = 1000 }, Disk("1 D:", 0, 0, response: 0) with { TransfersPerSecond = 0 }));
+            weighted.Add(Sample(Disk("0 C:", 90, 0, response: 50) with { TransfersPerSecond = 10 }, Disk("1 D:", 0, 0, response: 0) with { TransfersPerSecond = 0 }));
+            weighted.Add(Sample(Disk("0 C:", 0, 0, response: 0) with { TransfersPerSecond = 0 }, Disk("1 D:", 0, 0, response: 0) with { TransfersPerSecond = 0 }));
+            var system = weighted.Complete("Completed");
+            Assert.Equal(2, system.Disks[0].Response!.Samples);
+            Assert.Equal(2500d / 1010, system.Disks[0].Response!.Average, 6);
+            Assert.Equal(50, system.Disks[0].Response!.Peak);
+            Assert.Contains("Disk 1 (D:)\n  Active time: average 0%, peak 0%", system.ToText().ReplaceLineEndings("\n"));
+            Assert.Contains("Response time: no requests", system.ToText());
         }
         finally { CultureInfo.CurrentCulture = culture; }
     }
