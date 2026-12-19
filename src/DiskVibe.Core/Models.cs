@@ -30,9 +30,13 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
         DriveMedia.Ram => "RAM disk",
         _ => Kind
     };
-    /// <summary>Icon variant: the system and Dev Drive marks take precedence over the storage medium, as in File Explorer.</summary>
-    public string IconKind => IsSystem ? "System" : IsDevDrive ? "Dev" : Media switch
+    /// <summary>
+    /// Icon artwork for the storage medium. Undetected storage gets the neutral drive icon rather than HDD or SSD artwork.
+    /// The Windows and Dev Drive marks are separate badges, so they never hide the medium.
+    /// </summary>
+    public string IconKind => Media switch
     {
+        DriveMedia.Hdd => "Hdd",
         DriveMedia.Nvme => "Nvme",
         DriveMedia.Ssd or DriveMedia.Ram => "Ssd",
         DriveMedia.Usb => "Usb",
@@ -42,6 +46,9 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
         DriveMedia.Optical => "Optical",
         _ => "Drive"
     };
+    /// <summary>Names what the drive icon shows, for its tooltip.</summary>
+    public string IconDescription => (Media == DriveMedia.Unknown ? $"{Kind}, storage type not detected" : MediaLabel)
+        + (IsSystem ? ", Windows drive" : "") + (IsDevDrive ? ", Dev Drive" : "");
     public string Details => $"File system: {FileSystem}  •  {MediaLabel}" + (IsDevDrive ? "  •  Dev Drive" : "") + (IsSystem ? "  •  Windows" : "");
     public string FileSystemDescription => FileSystem.ToUpperInvariant() switch
     {
