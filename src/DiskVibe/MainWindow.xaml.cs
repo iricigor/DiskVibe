@@ -35,6 +35,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
     private string _conversation = "";
     private AnalysisPayload? _conversationPayload;
+    private AnalysisType _analysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+    private string _analysisCaption = "";
     private Task _analysisTask = Task.CompletedTask;
     private VolumeInfo? _pressedDrive;
     private readonly ScanHistoryStore _history;
@@ -47,7 +49,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private const string Introduction = """
         ### Scan a drive to get a summary
 
-        Copilot will summarize the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click.
+        Pick an **analysis type** above. **Largest folders** summarizes the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click. Other types show how space is distributed, review common cleanup locations, or look closely at one folder.
 
         Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
 
@@ -109,9 +111,52 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             Notify(nameof(AutoSummaryDescription));
         }
     }
-    public string AutoSummaryDescription => AutoSummarize
-        ? "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
-        : "Automatic sharing is off. Use Review & summarize to preview a message before sending.";
+    public string AutoSummaryDescription => !AutoSummarize
+        ? "Automatic sharing is off. Use Review & summarize to preview a message before sending."
+        : AutomaticAnalysisType.Kind switch
+        {
+            AnalysisKind.SpaceDistribution => "After each completed scan, sends the space distribution (up to 100 top-level folders and subfolders, with sizes and shares) to Copilot. Profile names masked.",
+            AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 folders in well-known cache, temp, log, download, package and virtual-disk locations, with sizes, to Copilot. Profile names masked.",
+            _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
+                + (SelectedAnalysisType.NeedsFolder ? " Selected folder runs only from Review & summarize." : "")
+        };
+    /// <summary>Analysis types that can run on the scanned data.</summary>
+    public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
+    public string UnavailableAnalysisTypes
+    {
+        get
+        {
+            var names = AnalysisType.Unavailable.Select(t => t.Name.ToLowerInvariant()).ToArray();
+            return $"Not available: {string.Join(", ", names[..^1])} and {names[^1]} need data the scanner does not capture.";
+        }
+    }
+    public AnalysisType SelectedAnalysisType
+    {
+        get => _analysisType;
+        set
+        {
+            // Types that need uncaptured scan data are never selectable.
+            if (value is { IsAvailable: true } && value != _analysisType)
+            {
+                _analysisType = value;
+                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint) }) Notify(name);
+            }
+            Notify();
+        }
+    }
+    public string AnalysisTypeDescription => SelectedAnalysisType.NeedsFolder && FocusFolder is { } folder
+        ? $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}\nFolder: {folder.Path}"
+        : $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}";
+    /// <summary>The folder a Selected folder analysis examines: the one open in the space map, below the scan root.</summary>
+    internal FolderEntry? FocusFolder => _snapshot is not null && _currentFolder is { Parent: not null } folder ? folder : null;
+    /// <summary>Automatic summaries cannot choose a folder, so Selected folder falls back to Largest folders.</summary>
+    private AnalysisType AutomaticAnalysisType => SelectedAnalysisType.NeedsFolder ? AnalysisType.Get(AnalysisKind.LargestFolders) : SelectedAnalysisType;
+    public bool CanReview => CanAnalyze && (!SelectedAnalysisType.NeedsFolder || FocusFolder is not null);
+    public string ReviewHint => HasSnapshot && SelectedAnalysisType.NeedsFolder && FocusFolder is null
+        ? "Open a folder below the scan root in the space map or folder table first."
+        : "Preview the exact payload and adjust privacy settings before sending";
+    /// <summary>The analysis type, and folder, of the answer shown in the Copilot pane.</summary>
+    public string AnalysisCaption { get => _analysisCaption; private set { _analysisCaption = value; Notify(); } }
     /// <summary>The user's preference. Fast scanning applies only when elevated and the drive is a whole local NTFS volume.</summary>
     public bool PreferFastMode
     {
@@ -219,7 +264,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void NotifyState()
     {
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
-            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps) }) Notify(name);
+            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
+            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
         NotifyComparisonState();
     }
 
@@ -242,6 +288,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         FollowUps.Clear();
         ScanNotice = "";
         AnalysisText = Introduction;
+        AnalysisCaption = "";
         AnalysisStatus = "No summary sent yet.";
         ResetHistory();
         NotifyState();
@@ -366,12 +413,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!automaticallySummarize || !AutoSummarize || _lifetime.IsCancellationRequested || !CanAnalyze
             || !ReferenceEquals(_snapshot, snapshot) || ReferenceEquals(_automaticallySummarizedSnapshot, snapshot)) return;
         _automaticallySummarizedSnapshot = snapshot;
+        var kind = AutomaticAnalysisType.Kind;
         // RunAnalysisAsync claims the analysis slot before the payload is built, so manual review and new scans wait.
         await RunAnalysisAsync(async ct =>
         {
-            var payload = await Task.Run(() => AnalysisPayloadBuilder.Build(snapshot, maskProfiles: true), ct);
-            // The user may have opted out or started over while the payload was being prepared.
-            return AutoSummarize && ReferenceEquals(_snapshot, snapshot) ? payload : null;
+            var payload = await Task.Run(() => AnalysisPayloadBuilder.Build(snapshot, kind, maskProfiles: true), ct);
+            // The user may have opted out, picked another analysis type or started over while the payload was being prepared.
+            return AutoSummarize && AutomaticAnalysisType.Kind == kind && ReferenceEquals(_snapshot, snapshot) ? payload : null;
         });
     }
 
@@ -681,8 +729,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void Analyze_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanAnalyze || _snapshot is not { } snapshot) return;
-        var dialog = new ConsentWindow(snapshot) { Owner = this };
+        if (!CanReview || _snapshot is not { } snapshot) return;
+        var type = SelectedAnalysisType;
+        var dialog = new ConsentWindow(snapshot, type.Kind, type.NeedsFolder ? FocusFolder : null) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved) return;
         if (!CanAnalyze || !ReferenceEquals(_snapshot, snapshot))
         {
@@ -765,8 +814,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 return;
             }
             AnalysisText = prefix;
+            if (question is null) AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
             AnalysisStatus = question is not null ? "Asking Copilot..."
-                : comparison is null ? $"Summarizing {approved.FolderCount} folders with Copilot..."
+                : comparison is null ? approved.Activity
                 : $"Explaining {approved.FolderCount} folder changes with Copilot...";
             timer.Start();
             var progress = new Progress<string>(text =>
@@ -787,7 +837,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             answered = true;
             AnalysisStatus = question is not null
                 ? $"Answered from the same {(_conversationIsComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
-                : comparison is null ? $"Based on the scan's top {approved.FolderCount} folders. AI-generated; verify before cleaning."
+                : comparison is null ? $"{approved.Basis} AI-generated; verify before cleaning."
                 : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !sent)
@@ -830,9 +880,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         AnalysisStatus = "Stopping Copilot...";
     }
 
+    private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("Analysis types",
+        "Pick an analysis type in the Copilot pane, then use Review & summarize to preview and send it. Automatic summaries after a scan use the selected type; " +
+        "Selected folder needs a folder to be chosen, so automatic summaries use Largest folders instead.\n\n" +
+        string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
+        "\n\nNot available, because they need data the scanner does not capture:\n" +
+        string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
+        "\n\nEvery type shares at most 100 folders with sizes and file counts, never file contents or individual file names. Profile masking applies to every type, " +
+        "and Review & summarize always shows the exact message first. Advice is read-only: DiskVibe never deletes or changes files.");
+
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
-        "When Summarize automatically after scanning is enabled, completing a scan sends up to 100 folders with recursive/direct sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root is excluded.\n\n" +
+        "When Summarize automatically after scanning is enabled, completing a scan sends the data of the selected analysis type (Largest folders unless you pick another): up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +

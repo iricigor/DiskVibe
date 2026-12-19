@@ -10,7 +10,8 @@
             <TextBlock Text="Your scan. Your call." FontSize="26" FontWeight="SemiBold"/>
             <TextBlock Text="Review the exact user message before sharing it with GitHub Copilot." Style="{StaticResource Muted}" Margin="0,9,0,20"/>
             <TextBlock x:Name="ScopeLabel" TextWrapping="Wrap" FontWeight="SemiBold"/>
-            <TextBlock x:Name="ContentsLabel" Style="{StaticResource Muted}" Margin="0,8,0,12"/>
+            <TextBlock x:Name="AnalysisLabel" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,8,0,0"/>
+            <TextBlock x:Name="ContentsLabel" Style="{StaticResource Muted}" Margin="0,4,0,12"/>
         </StackPanel>
         <StackPanel Grid.Row="1">
             <CheckBox x:Name="MaskProfiles" Content="Mask profile names in \Users\ paths (recommended)" IsChecked="True" Checked="PrivacyChanged" Unchecked="PrivacyChanged"/>

@@ -5,14 +5,23 @@ namespace DiskVibe;
 
 public partial class ConsentWindow : Window
 {
+    private const string NotSent = "No file contents, individual file names, or skipped-path error details are sent.";
     private readonly Func<bool, bool, AnalysisPayload> _build;
     private AnalysisPayload? _previewPayload;
     public AnalysisPayload? ApprovedPayload { get; private set; }
 
-    public ConsentWindow(ScanSnapshot snapshot) : this(
+    public ConsentWindow(ScanSnapshot snapshot) : this(snapshot, AnalysisKind.LargestFolders) { }
+
+    /// <summary>Previews the message of an analysis type. Selected folder needs the <paramref name="folder"/> it examines.</summary>
+    public ConsentWindow(ScanSnapshot snapshot, AnalysisKind kind, FolderEntry? folder = null) : this(snapshot, AnalysisType.Get(kind), folder) { }
+
+    private ConsentWindow(ScanSnapshot snapshot, AnalysisType type, FolderEntry? folder) : this(
         $"Drive: {snapshot.Volume.Root}  |  Scope: {snapshot.Scope}\nSnapshot: {snapshot.CapturedAt:g}  |  {snapshot.Method}",
-        "Top 100 folders by recursive size, across this scan scope. No file contents, individual file names, or skipped-path error details are sent.",
-        (mask, includeRoot) => AnalysisPayloadBuilder.Build(snapshot, mask, includeRoot), offerRoot: true)
+        folder is null ? $"Analysis: {type.Name}" : $"Analysis: {type.Name}  |  Folder: {folder.Path}",
+        $"{type.Examines} {type.Limits} {NotSent}",
+        (mask, includeRoot) => AnalysisPayloadBuilder.Build(snapshot, type.Kind, mask, includeRoot, folder),
+        // Only the Largest folders list can include the scan root itself.
+        offerRoot: type.Kind == AnalysisKind.LargestFolders)
     { }
 
     /// <summary>Previews the message that asks Copilot to explain a comparison with a saved scan.</summary>
@@ -20,19 +29,21 @@ public partial class ConsentWindow : Window
         $"Drive: {comparison.Current.Volume.Root}  |  Scope: {comparison.Current.Scope}\n" +
         $"Saved scan: {comparison.Baseline.CapturedAt.LocalDateTime:g}  |  {comparison.Baseline.Method}\n" +
         $"This scan: {comparison.Current.CapturedAt.LocalDateTime:g}  |  {comparison.Current.Method}",
+        "Analysis: Changes since the saved scan",
         $"Up to {ScanComparison.DefaultLargestChanges} folders with the largest size changes between the two scans, both scans' totals, and any warnings about comparing them. " +
-        "No file contents, individual file names, or skipped-path error details are sent.",
+        NotSent,
+        // A comparison reports the root's change in its totals, so there is no root entry to include.
         (mask, _) => ComparisonPayloadBuilder.Build(comparison, mask), offerRoot: false)
     { }
 
-    private ConsentWindow(string scope, string contents, Func<bool, bool, AnalysisPayload> build, bool offerRoot)
+    private ConsentWindow(string scope, string analysis, string contents, Func<bool, bool, AnalysisPayload> build, bool offerRoot)
     {
         _build = build;
         InitializeComponent();
         SourceInitialized += (_, _) => NativeWindow.ApplyTheme(this, ((App)Application.Current).IsLightTheme);
         ScopeLabel.Text = scope;
+        AnalysisLabel.Text = analysis;
         ContentsLabel.Text = contents;
-        // A comparison reports the root's change in its totals, so there is no root entry to include.
         if (!offerRoot) IncludeRoot.Visibility = Visibility.Collapsed;
         UpdatePreview();
     }

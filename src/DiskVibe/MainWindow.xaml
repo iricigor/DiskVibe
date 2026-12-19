@@ -457,13 +457,31 @@
                                     <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
                                     <TextBlock Text="Copilot summary" FontSize="18" FontWeight="SemiBold"/>
                                 </DockPanel>
+                                <DockPanel Margin="0,12,0,6">
+                                    <Button Content="About analysis types…" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="AnalysisTypes_Click" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Analysis type" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <ListBox x:Name="AnalysisTypePicker" ItemsSource="{Binding AnalysisTypes}" SelectedItem="{Binding SelectedAnalysisType}"
+                                         Style="{StaticResource ChoiceChips}" AutomationProperties.Name="Analysis type"/>
+                                <TextBlock Text="{Binding AnalysisTypeDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
+                                <TextBlock Text="{Binding UnavailableAnalysisTypes}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" FontStyle="Italic" Margin="0,4,0,0"/>
                                 <CheckBox x:Name="AutoSummaryToggle" Content="Summarize automatically after scanning"
                                           IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,10,0,2"/>
                                 <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,10,0,0"/>
                             </StackPanel>
-                            <local:MarkdownView Grid.Row="1" x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
-                                                AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
+                            <DockPanel Grid.Row="1">
+                                <TextBlock DockPanel.Dock="Top" Text="{Binding AnalysisCaption}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding AnalysisCaption}" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
+                                                    AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
+                            </DockPanel>
                             <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
                                 <TextBlock Text="Ask a follow-up" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,6"/>
                                 <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
@@ -488,7 +506,8 @@
                                         ToolTip="Preview the comparison summary and privacy options before sending"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanAnalyze}" Padding="10,6" ToolTip="Preview the exact payload and adjust privacy settings before sending"/>
+                                    <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}" Padding="10,6"
+                                            ToolTip="{Binding ReviewHint}" ToolTipService.ShowOnDisabled="True"/>
                                     <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="12,6" Margin="8,0,0,0"/>
                                 </Grid>
                             </StackPanel>
