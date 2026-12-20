@@ -637,9 +637,10 @@ public sealed class NativeUiTests
         var content = (FrameworkElement)main.Content;
         double previousWidth = content.Width;
         double previousHeight = content.Height;
+        var originalQuestions = main.FollowUps.ToArray();
         try
         {
-            foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800) })
+            foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800), new Size(1100, 760) })
             {
                 // A hidden Window can re-layout its content to the runner's desktop size during UpdateLayout.
                 content.Width = size.Width;
@@ -649,7 +650,7 @@ public sealed class NativeUiTests
                 content.UpdateLayout();
                 Assert.Equal(size.Width, content.ActualWidth);
                 Assert.Equal(size.Height, content.ActualHeight);
-                Assert.True(response.ActualHeight >= pane.ActualHeight * .5,
+                Assert.True(response.ActualHeight >= 150,
                     $"Response occupies {response.ActualHeight} of {pane.ActualHeight} at {size}; rows: " +
                     string.Join(", ", ((Grid)pane.Child).RowDefinitions.Select(row => row.ActualHeight)));
                 var followUp = Assert.Single(VisualDescendants(questions).OfType<Button>(),
@@ -659,10 +660,41 @@ public sealed class NativeUiTests
                 var responseBottom = response.TranslatePoint(new Point(0, response.ActualHeight), pane).Y;
                 var questionsTop = questions.TranslatePoint(new Point(), pane).Y;
                 Assert.True(questionsTop >= responseBottom, "Follow-ups must not cover the response.");
+                var scroller = Assert.Single(VisualDescendants(pane).OfType<ScrollViewer>(),
+                    viewer => ReferenceEquals(viewer.Content, questions));
+                Assert.Equal(Visibility.Collapsed, scroller.ComputedVerticalScrollBarVisibility);
+                foreach (var button in VisualDescendants(questions).OfType<Button>())
+                {
+                    var top = button.TranslatePoint(new Point(), scroller).Y;
+                    Assert.True(top >= 0 && top + button.ActualHeight <= scroller.ViewportHeight,
+                        $"Follow-up '{button.DataContext}' is clipped at {size}: {top} + {button.ActualHeight} > {scroller.ViewportHeight}.");
+                }
             }
+            // Unexpectedly verbose model output remains reachable without consuming the entire response pane.
+            for (int i = 0; i < main.FollowUps.Count; i++)
+                main.FollowUps[i] = originalQuestions[i] + string.Concat(Enumerable.Repeat(" Please explain the safe cleanup steps.", 12));
+            PumpMessages();
+            var compactSize = new Size(1280, 800);
+            content.Width = compactSize.Width;
+            content.Height = compactSize.Height;
+            content.Measure(compactSize);
+            content.Arrange(new Rect(compactSize));
+            content.UpdateLayout();
+            Assert.True(((Grid)pane.Child).RowDefinitions[2].ActualHeight <= 186);
+            var overflow = Assert.Single(VisualDescendants(pane).OfType<ScrollViewer>(),
+                viewer => ReferenceEquals(viewer.Content, questions));
+            Assert.Equal(Visibility.Visible, overflow.ComputedVerticalScrollBarVisibility);
+            overflow.ScrollToBottom();
+            content.UpdateLayout();
+            var last = Assert.Single(VisualDescendants(questions).OfType<Button>(),
+                button => Equals(button.DataContext, main.FollowUps[^1]));
+            var lastBottom = last.TranslatePoint(new Point(0, last.ActualHeight), overflow).Y;
+            Assert.True(lastBottom > 0 && lastBottom <= overflow.ViewportHeight,
+                "Scrolling must reveal the end of the last follow-up.");
         }
         finally
         {
+            for (int i = 0; i < originalQuestions.Length; i++) main.FollowUps[i] = originalQuestions[i];
             content.Width = previousWidth;
             content.Height = previousHeight;
         }

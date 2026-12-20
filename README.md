@@ -102,7 +102,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
    as compact chat buttons below the answer without covering it; Copilot is asked to keep each to eight words
    and 60 characters, without full paths or repeated sizes.
-   The follow-up area shrinks with the window and scrolls independently so the response retains its reading
+   The follow-up area fits the three question buttons rather than squeezing them into a fraction of the pane.
+   Unusually long questions scroll independently within a capped area so the response retains its reading
    space. Long status text is kept to one line; hover it for the full message.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
