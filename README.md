@@ -33,8 +33,10 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
 ### Release pipeline
 
 The Windows build workflow builds, tests and publishes a self-contained x64 app on pushes and pull requests.
-After a push to `main` (including a merged pull request), its release job compiles the Inno Setup installer
-and creates a GitHub release at that exact commit, attaching `DiskVibe.exe` and `DiskVibe-Setup-win-x64.exe`.
+Every build then compiles the Inno Setup installer and uploads both executables as the
+`DiskVibe-release-win-x64` workflow artifact, logging their SHA-256 hashes, so pull requests can be tested
+before merging. After a push to `main` (including a merged pull request), a separate release job creates a
+GitHub release at that exact commit, attaching that artifact's `DiskVibe.exe` and `DiskVibe-Setup-win-x64.exe`.
 Versions are `0.1.<workflow run number>` (tagged `v0.1.<workflow run number>`); gaps are expected because PR
 builds also consume run numbers. The app and installer share that version. A failed build or test prevents
 the release, and PRs never receive release write permissions. A manual workflow run on `main` can also publish;
