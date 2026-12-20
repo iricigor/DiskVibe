@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using DiskVibe.Core;
 
 namespace DiskVibe.Tests;
@@ -51,13 +50,6 @@ public sealed class MftTests
         Assert.Contains(updates, u => u.Phase.Contains("Resolving"));
         // Bulk reads plus bootstrap, not one syscall per file.
         Assert.InRange(disk.ReadCount, 2, fragmented ? 4 : 2);
-
-        var payload = AnalysisPayloadBuilder.Build(scan, true);
-        using var json = JsonDocument.Parse(payload.SnapshotJson);
-        Assert.Equal(1, json.RootElement.GetProperty("drive").GetProperty("hardLinkAliasesSkipped").GetInt64());
-        Assert.Contains("each file ID counted once", json.RootElement.GetProperty("accounting").GetString());
-        Assert.DoesNotContain("small private contents", payload.Prompt);
-        Assert.DoesNotContain("alice", payload.Prompt);
     }
 
     [Fact]

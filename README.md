@@ -1,7 +1,7 @@
 # DiskVibe
 
 A native, read-only Windows disk space analyzer built with WPF and .NET 10.
-Scan and explore locally, then optionally ask GitHub Copilot for reviewable cleanup guidance.
+Scan and explore locally; scan results never leave your PC.
 
 ## Run
 
@@ -23,12 +23,8 @@ To produce the self-contained single-file app, which runs without a separately i
 dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\DiskVibe
 ```
 
-The output is one compressed `DiskVibe.exe` of about 70 MiB, almost all of it .NET and WPF: DiskVibe bundles
-no Copilot runtime. On first launch, .NET unpacks a few native WPF libraries to a per-user temporary folder,
-so that start is slightly slower.
-AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through
-Microsoft.Copilot.SDK 2.0.16 (runtime protocol 4; verified with Copilot CLI 1.0.128). If a CLI update
-changes the protocol, DiskVibe explains that the CLI and DiskVibe must be updated together and sends nothing.
+The output is one compressed `DiskVibe.exe` of about 70 MiB, almost all of it .NET and WPF. On first launch,
+.NET unpacks a few native WPF libraries to a per-user temporary folder, so that start is slightly slower.
 
 ### Release pipeline
 
@@ -50,7 +46,7 @@ publishing the app to `artifacts\DiskVibe`, run:
 ```
 
 The installer is written to `artifacts\release`. Releases are unsigned; Windows may show a SmartScreen
-warning. Installation does not install or sign in to Copilot, and uninstalling does not remove saved scan history.
+warning. Uninstalling does not remove saved scan history.
 
 ## Using the app
 
@@ -75,7 +71,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
 5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
    results, they open instead; use **Scan again** on the results page to rescan. Arrow keys only move the
-   selection. Starting a scan cancels a still-running Copilot summary of the previous scan.
+   selection.
    The results page shows progress with discovered folders, files, logical bytes and skips. Next to the elapsed
    time, the current speed (for example `130k folders/second`) is updated every second and rounded to two
    significant digits. Standard mode counts folders as it discovers them; Fast NTFS MFT counts folder records as
@@ -92,53 +88,17 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
    appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
    total space.
-8. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
-   (by default **Largest folders**: the top 100 folders and their sizes).
-   Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
-   before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
-   turning the option off, or picking another analysis type, while the summary is being prepared sends nothing.
-   The answer is short. For Largest folders it has a first line with the scan result and a disk overview (size
-   and free space), the biggest space users and what is worth checking; every type ends with three suggested
-   follow-up questions shown as buttons.
-   Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
-   Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
-   as compact chat buttons below the answer without covering it; Copilot is asked to keep each to eight words
-   and 60 characters, without full paths or repeated sizes.
-   The follow-up area fits the three question buttons rather than squeezing them into a fraction of the pane.
-   Unusually long questions scroll independently within a capped area so the response retains its reading
-   space. Long status text is kept to one line; hover it for the full message.
-   **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
-   Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
-9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
-   or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
-   with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
-   hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
-   These explanations stay out of the reading area so the answer receives most of the pane's height.
-   Every type is read-only advice; DiskVibe never deletes or changes files.
-
-   | Type | Examines | Limits |
-   | --- | --- | --- |
-   | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
-   | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
-   | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, each with a safe manual step. | Matched by folder name and location only; contents, ages and types are not checked, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed locations (such as Windows Update downloads) are matched. |
-   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root, so it runs only from **Review & summarize**; while it is selected, automatic summaries use Largest folders. |
-
-   Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
-   guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
-   extensions), **Old files** (modification and access times) and **Duplicate files** (sizes and content
-   hashes, which would require reading file contents).
-10. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
-    names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
-    **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column steps
-    aside meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
-    subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
-    states the current folder's own change and the change of the files directly inside it. The bar identifies both
-    scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
-    changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
-    comparing, **Explain changes with Copilot…** previews a bounded comparison message and sends it only after
-    you confirm.     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
-    and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
-    reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
+8. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
+   names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
+   **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column steps
+   aside meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
+   subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
+   states the current folder's own change and the change of the files directly inside it. The bar identifies both
+   scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
+   changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local.
+   **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
+   and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
+   reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
 
 ### Disk activity monitor
 
@@ -213,7 +173,7 @@ is uploaded and no AI is involved.
   are skipped. They are not traversed or intentionally hydrated. Counts are shown separately
   from access errors; up to 200 error details are retained.
 - Raw MFT records can physically contain small resident-file bytes. These are never
-  interpreted as content, retained in the scan results, or shared with Copilot; record buffers
+  interpreted as content or retained in the scan results; record buffers
   are transient. No user file is opened for reading or sizing by fast mode.
 - Sector update-sequence fixups and attribute bounds are validated before use. Torn/malformed
   records, stale or missing parents, cycles, conflicting/missing file sizes and overlong/deep
@@ -273,7 +233,7 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   too small to record.
 - At most the 20,000 largest folders of a scan are kept (about 0.5 MiB for 20,000 Windows folders). A parent is
   never smaller than its children, so this set includes every ancestor and stays a navigable tree. No file names,
-  file contents, error paths or Copilot answers are stored, and history is never uploaded. Fast NTFS MFT scans
+  file contents or error paths are stored, and history is never uploaded. Fast NTFS MFT scans
   can include the names of protected folders.
 - The 25 newest scans of each drive are kept; older ones are deleted automatically. **Scan history** (on This PC
   and on the results page) lists every saved scan and its size on disk, deletes selected scans or all of them, and
@@ -285,104 +245,10 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   *Removed* means this scan did not find the folder: it was deleted, renamed or moved, or is now skipped.
 - When a Standard scan could not fully list a folder (for example because access was denied), DiskVibe does not
   guess what is beneath it: folders there show an *unknown* earlier size, or are listed as *not found* rather than
-  removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked
-  or sent to Copilot.
+  removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked.
 - Sizes are compared under each scan's own accounting rules. A Standard scan compared with a Fast NTFS MFT scan,
-  a different disk behind the same drive letter, or an incomplete scan is flagged in the comparison bar and in the
-  Copilot message rather than presented as plain growth.
-
-### Optional Copilot setup
-
-AI requires an eligible GitHub Copilot subscription and the GitHub Copilot CLI installed with an existing external
-[Copilot CLI sign-in](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli).
-DiskVibe starts that CLI rather than bundling its own copy. It uses `COPILOT_CLI_PATH` (an absolute path) if set,
-then the first `copilot.exe` on `PATH`, then the per-user WinGet install. If DiskVibe runs as administrator,
-the CLI it starts runs elevated too; `COPILOT_CLI_PATH` pins a specific executable.
-DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
-it does not collect credentials, require a Microsoft account, or introduce an app login flow.
-Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
-Use **Copilot setup & sign-in help** for the official instructions.
-
-No Copilot client is started during app launch, scanning, browsing, comparing, payload preview, or
-cancellation of the consent dialog. After a completed scan with automatic summaries enabled,
-or a manually confirmed request, DiskVibe creates a fresh, tool-free Copilot session.
-Manual requests send the **same immutable message instance** shown in the preview.
-Authentication and runtime failures are shown in the guidance panel; local browsing continues.
-**Cancel** aborts the actual inference turn; a three-minute timeout also applies.
-Already-sent data cannot be recalled, and interrupted advice is labeled incomplete.
-
-### The sharing boundary
-
-The automatic option visibly discloses what is shared before scanning; the disclosure follows the selected
-analysis type. Uncheck it to prevent automatic uploads; use **Review & summarize** instead when you want an
-exact preview first.
-Turning it off does not recall data already sent; use **Cancel** to stop an in-flight summary.
-Both routes send the selected type's analysis instructions and a bounded JSON snapshot. Every type includes:
-
-- Drive identifier, filesystem, total/free size, percent free, scan status, scope, capture time, scan method,
-  skip/error and excluded-hard-link counts, plus the active scanner's accounting rules.
-- Sizes are rounded, culture-invariant strings such as `11.3 GiB` (matching the app's tables), so
-  answers never quote raw byte counts. Shares are rounded percentages.
-
-Each type then adds its own selection of folders, never more than 100:
-
-- **Largest folders:** up to 100 folders sorted by recursive size descending, with direct size, recursive file
-  count, incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit, plus a
-  warning that nested recursive totals overlap and must never be added together. The root is excluded by
-  default; including it consumes one of the 100 slots.
-- **Space distribution:** up to 40 top-level folders with their share of the measured total and, for the six
-  largest, up to 10 subfolders each with their share of the parent. Grouped remainders (count, size, share)
-  and files stored directly in a folder (size, share, count) make each level add up to its parent.
-  Whole-volume scans also include the volume's used space.
-- **Cleanup opportunities:** up to 100 non-overlapping folders that DiskVibe matched locally, by name and
-  location, to well-known cleanup locations, each with its category, size, share and file count; a
-  description and safe manual step for each listed category; and the number and total size of all matches.
-- **Selected folder:** the folder's path, size, share of the scan and file count; up to 40 subfolders with
-  their share of the folder and grouped remainders; files stored directly in it; and up to 60 deeper folders
-  with `includedIn`.
-
-A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
-masking and root choices), the name of its analysis type, the question, and up to 6,000 characters of the
-earlier answer.
-
-**Explain changes with Copilot** is available only while comparing and always opens the same review dialog.
-It sends comparison instructions and a bounded JSON comparison:
-
-- Drive identifier, filesystem, capacity and scope; for both scans their capture time, scan method, status,
-  measured size, used and free space, file count and accounting rules, plus how many folders the saved scan kept.
-- The total changes in measured size, used space and file count, and every warning shown in the comparison bar.
-- Up to 100 folders with the largest changes (the scan root excluded), each with rounded before/after sizes,
-  the change, its status (grown, shrunk, new, removed or not recorded before), incomplete flag and the nearest
-  included ancestor (`includedIn`), plus a warning that nested changes overlap and must never be added together.
-
-Profile masking works as for summaries; there is no root option. A follow-up question resends exactly the
-comparison JSON the conversation already shared.
-
-No file contents, individual file names, or error-path details are included.
-The byte count is the actual UTF-8 message size. The token estimate uses roughly four
-characters per token; it is **not** a billing quote or an exact tokenizer count.
-The runtime also supplies a fixed read-only system instruction and protocol/authentication metadata.
-
-Profile masking is enabled by default for names beneath `\Users\`, case-insensitively.
-Aliases are consistent within a message and distinct between profiles. **This is not
-anonymization:** other sensitive folder names, custom profile locations, drive identifiers
-and sizes remain visible. Automatic summaries always mask profiles and exclude the root.
-For manual requests, review the entire preview before confirming. Changing a privacy control
-regenerates the preview; confirming freezes that exact version.
-
-Copilot runs in the SDK's empty mode with no tools. Configuration/instruction discovery,
-skills, hooks, host Git operations, MCP apps, extensions, image generation, tool search, schedules,
-memory and session telemetry are disabled. Because the CLI updates independently of DiskVibe, each session
-confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
-Every unexpected tool permission is explicitly rejected. Recommendations are inert,
-selectable, natively formatted text, with no executable actions or automatic links.
-Each type's prompt asks for a short answer ending with three follow-up questions: Largest folders requests a
-scan-status line, disjoint space consumers and likely cleanup categories with safe manual steps; the other types
-ask for where the space goes, cleanup candidates and what to verify before cleaning, or what a folder holds.
-AI advice can still be wrong and always requires human review.
-GitHub processes approved messages under the user's Copilot policies. The Copilot CLI may retain
-local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
-of that state.
+  a different disk behind the same drive letter, or an incomplete scan is flagged in the comparison bar rather than
+  presented as plain growth.
 
 ## Development and verification
 
@@ -400,31 +266,24 @@ Issue order and the 200-issue cap stay deterministic across parallel-parsed batc
 The non-elevated native-volume error path is checked when running without administrator access.
 Fixtures verify bulk reads rather than one volume read per file.
 Other tests exercise recursive/direct accounting, real junction loops,
-empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
-overlaps, analysis-type payloads (distribution partitions, cleanup-location matching outside protected areas,
-selected-folder bounds, unavailable types), automatic summaries following the selected type,
-native consent confirmation/cancellation, automatic summary opt-out/cancellation,
-one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
+empty folders, cancellation, drive grouping and low-space
 flags, drive-type icons and badges, storage classification (including hypervisor virtual disks), two-level map
-click targets, live theme switching, permission rejection and Copilot CLI discovery order.
+click targets and live theme switching.
 History tests cover saved scans surviving a new store instance without file names, largest-folder pruning and
 its ancestor closure, retention, deletion and the persisted save switch, damaged history files, comparison kinds
 with per-level change totals that add up exactly, unreadable folders reported as unknown rather than new or
-removed, comparability warnings, bounded and masked comparison messages, and the native compare, explain and
-history-window flows.
+removed, comparability warnings, and the native compare and history-window flows.
 Disk activity tests read the live PhysicalDisk counters (or require an explained PDH failure instead of zeros),
 check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
 average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,
 bound the monitor's history, and cover the start-page toggle, error notice, graph drawing and narrow layout.
-They do not send scan data to an AI service or require a Copilot account.
+They do not send scan data anywhere.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with
 administrator access; synthetic fixtures cannot establish real-drive scan times or concurrent-change behavior.
 
 Projects:
 
-- `src\DiskVibe.Core`: scanner, analysis types, scan history and comparisons, immutable approved-message contract,
-  overlap/redaction logic, disk activity sampling and scan activity reports.
-- `src\DiskVibe`: WPF UI, consent dialog, scan history window, weighted interactive map, disk activity monitor,
-  Copilot SDK adapter.
+- `src\DiskVibe.Core`: scanner, scan history and comparisons, disk activity sampling and scan activity reports.
+- `src\DiskVibe`: WPF UI, scan history window, weighted interactive map, disk activity monitor.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.

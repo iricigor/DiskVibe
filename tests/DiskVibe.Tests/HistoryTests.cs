@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
-using System.Text.Json;
 using DiskVibe.Core;
 
 namespace DiskVibe.Tests;
@@ -286,47 +285,6 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal((FolderChangeKind.Grown, true), (comparison.ChangeOf(Folder(after, "Foo")).Kind, comparison.ChangeOf(Folder(after, "Foo")).Incomplete));
         Assert.True(comparison.ChangeOf(Folder(after, "Bar")).Incomplete);
         Assert.Equal([@"Q:\Foo", @"Q:\Bar", @"Q:\Baz", @"Q:\Baz\fresh"], comparison.LargestChanges.Select(c => c.Path));
-    }
-
-    [Fact]
-    public void ComparisonPayloadIsBoundedMaskedAndSortedByChange()
-    {
-        var folders = Enumerable.Range(0, 120).Select(i => ($@"Users\alice\f{i:000}", 1_024L)).ToArray();
-        var before = Tree(@"Q:\", folders, captured: new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
-        var after = Tree(@"Q:\", folders.Select((f, i) => (f.Item1, f.Item2 + 1_024L * (i + 1))).ToArray(),
-            captured: new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));
-        var store = new ScanHistoryStore(HistoryFolder);
-        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
-
-        var culture = CultureInfo.CurrentCulture;
-        AnalysisPayload payload;
-        try
-        {
-            CultureInfo.CurrentCulture = new("de-DE");
-            payload = ComparisonPayloadBuilder.Build(comparison, maskProfiles: true);
-        }
-        finally { CultureInfo.CurrentCulture = culture; }
-        Assert.StartsWith(ComparisonPayloadBuilder.Instructions, payload.Prompt);
-        Assert.Contains(payload.SnapshotJson, payload.Prompt);
-        Assert.DoesNotContain("alice", payload.Prompt);
-        Assert.True(payload.Masked);
-        Assert.Equal(100, payload.FolderCount);
-        using var json = JsonDocument.Parse(payload.SnapshotJson);
-        var entries = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
-        Assert.Equal(100, entries.Length);
-        // Users and Users\<user-1> grew the most; they contain every other entry.
-        Assert.Equal(@"Q:\Users", entries[0].GetProperty("path").GetString());
-        Assert.Equal(@"Q:\Users\<user-1>", entries[1].GetProperty("path").GetString());
-        Assert.Equal(@"Q:\Users", entries[1].GetProperty("includedIn").GetString());
-        Assert.Equal(@"Q:\Users\<user-1>\f119", entries[2].GetProperty("path").GetString());
-        Assert.Equal(@"Q:\Users\<user-1>", entries[2].GetProperty("includedIn").GetString());
-        Assert.Equal(("1 KiB", "121 KiB", "+120 KiB", "grown"), (entries[2].GetProperty("before").GetString(), entries[2].GetProperty("after").GetString(),
-            entries[2].GetProperty("change").GetString(), entries[2].GetProperty("status").GetString()));
-        Assert.Equal(@"Q:\Users\<user-1>\f022", entries[^1].GetProperty("path").GetString());
-        Assert.Equal("+7.1 MiB", json.RootElement.GetProperty("change").GetProperty("measuredSize").GetString());
-        Assert.Equal(0, json.RootElement.GetProperty("warnings").GetArrayLength());
-        Assert.Equal("all", json.RootElement.GetProperty("earlierScan").GetProperty("recordedFolders").GetString());
-        Assert.Contains("alice", ComparisonPayloadBuilder.Build(comparison, maskProfiles: false).Prompt);
     }
 
     private static (FolderChangeKind, long, long) Describe(FolderChange change) => (change.Kind, change.Before ?? -1, change.After);

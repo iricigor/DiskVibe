@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -20,29 +19,21 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 {
     private VolumeInfo? _selectedDrive;
     private ScanSnapshot? _snapshot;
-    private ScanSnapshot? _automaticallySummarizedSnapshot;
     private FolderEntry? _currentFolder;
     private Dictionary<FolderEntry, FolderEntry[]> _children = [];
-    private CancellationTokenSource? _scanCancellation, _analysisCancellation;
+    private CancellationTokenSource? _scanCancellation;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly ScanThroughput _throughput = new();
     private readonly Stopwatch _throughputClock = new();
     private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private ScanProgress? _scanProgress;
     private string? _throughputHint;
-    private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
-    private bool _isScanning, _isAnalyzing, _isRefreshing;
+    private bool _isScanning, _isRefreshing;
     private bool _preferFastMode = true;
-    private bool _autoSummarize = true;
     private bool _showDrives = true;
     private readonly bool _isElevated = IsAdministrator();
     private string _search = "", _scanStatus = "Ready when you are.", _scanDetail = "Choose a drive and start a local, read-only scan.";
-    private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
-    private string _conversation = "";
-    private AnalysisPayload? _conversationPayload;
-    private AnalysisType _analysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
-    private string _analysisCaption = "";
-    private Task _analysisTask = Task.CompletedTask;
+    private string _notice = "", _scanNotice = "";
     private VolumeInfo? _pressedDrive;
     private readonly ScanHistoryStore _history;
     private readonly string _performanceSettingsPath;
@@ -51,20 +42,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private ScanComparison? _cachedComparison;
     private CancellationTokenSource? _comparisonCancellation;
     private int _comparisonRequest;
-    private bool _loadingComparison, _conversationIsComparison;
+    private bool _loadingComparison;
     private string _historyText = "", _comparisonDetail = "", _comparisonWarnings = "";
     private string? _historyError;
-    private const string Introduction = """
-        ### Scan a drive to get a summary
-
-        Pick an **analysis type** above. **Largest folders** summarizes the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click. Other types show how space is distributed, review common cleanup locations, or look closely at one folder.
-
-        Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
-
-        Turn off automatic summaries to keep a scan local. **Review & summarize** lets you preview the exact message and change privacy options before sending.
-        """;
-    private string _analysisText = Introduction;
-    private string? _pendingAnalysis;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ObservableCollection<VolumeInfo> Drives { get; } = [];
@@ -88,9 +68,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
     public ICollectionView DriveView { get; }
     public IReadOnlyList<FolderRow> Rows { get; private set; } = [];
-    /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
-    public ObservableCollection<string> FollowUps { get; } = [];
-    public bool ShowFollowUps => FollowUps.Count > 0 && !IsAnalyzing;
     public string MaximizeGlyph => WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
     public string MaximizeLabel => WindowState == WindowState.Maximized ? "Restore" : "Maximize";
 
@@ -104,8 +81,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public bool CanViewResults => !IsScanning && _snapshot is { } scan && SelectedDrive is { } drive
         && string.Equals(drive.Root, scan.Volume.Root, StringComparison.OrdinalIgnoreCase);
     public string ResultsTitle => (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
-    public string ScanHint => IsAnalyzing ? "Starts a new read-only scan. The running Copilot summary is cancelled first."
-        : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
+    public string ScanHint => "Read-only scan. No files are opened for content, uploaded, or modified.";
     public string TotalFreeText => Drives.Count == 0 ? "No drives ready" : ByteSize.Format(Drives.Sum(d => d.FreeBytes));
     public string TotalCapacityText => Drives.Count == 0 ? ""
         : $"free of {ByteSize.Format(Drives.Sum(d => d.TotalBytes))} across {Drives.Count} {(Drives.Count == 1 ? "drive" : "drives")}";
@@ -124,63 +100,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
     public string ThemeIcon => IsLightTheme ? "\uE708" : "\uE706";
     public string ThemeAction => IsLightTheme ? "Switch to dark mode" : "Switch to light mode";
-    public bool AutoSummarize
-    {
-        get => _autoSummarize;
-        set
-        {
-            if (_autoSummarize == value) return;
-            _autoSummarize = value;
-            Notify();
-            Notify(nameof(AutoSummaryDescription));
-        }
-    }
-    public string AutoSummaryDescription => !AutoSummarize
-        ? "Automatic sharing is off. Use Review & summarize to preview a message before sending."
-        : AutomaticAnalysisType.Kind switch
-        {
-            AnalysisKind.SpaceDistribution => "After each completed scan, sends the space distribution (up to 100 top-level folders and subfolders, with sizes and shares) to Copilot. Profile names masked.",
-            AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 folders in well-known cache, temp, log, download, package and virtual-disk locations, with sizes, to Copilot. Profile names masked.",
-            _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
-                + (SelectedAnalysisType.NeedsFolder ? " Selected folder runs only from Review & summarize." : "")
-        };
-    /// <summary>Analysis types that can run on the scanned data.</summary>
-    public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
-    public string UnavailableAnalysisTypes
-    {
-        get
-        {
-            var names = AnalysisType.Unavailable.Select(t => t.Name.ToLowerInvariant()).ToArray();
-            return $"Not available: {string.Join(", ", names[..^1])} and {names[^1]} need data the scanner does not capture.";
-        }
-    }
-    public AnalysisType SelectedAnalysisType
-    {
-        get => _analysisType;
-        set
-        {
-            // Types that need uncaptured scan data are never selectable.
-            if (value is { IsAvailable: true } && value != _analysisType)
-            {
-                _analysisType = value;
-                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint) }) Notify(name);
-            }
-            Notify();
-        }
-    }
-    public string AnalysisTypeDescription => SelectedAnalysisType.NeedsFolder && FocusFolder is { } folder
-        ? $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}\nFolder: {folder.Path}"
-        : $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}";
-    /// <summary>The folder a Selected folder analysis examines: the one open in the space map, below the scan root.</summary>
-    internal FolderEntry? FocusFolder => _snapshot is not null && _currentFolder is { Parent: not null } folder ? folder : null;
-    /// <summary>Automatic summaries cannot choose a folder, so Selected folder falls back to Largest folders.</summary>
-    private AnalysisType AutomaticAnalysisType => SelectedAnalysisType.NeedsFolder ? AnalysisType.Get(AnalysisKind.LargestFolders) : SelectedAnalysisType;
-    public bool CanReview => CanAnalyze && (!SelectedAnalysisType.NeedsFolder || FocusFolder is not null);
-    public string ReviewHint => HasSnapshot && SelectedAnalysisType.NeedsFolder && FocusFolder is null
-        ? "Open a folder below the scan root in the space map or folder table first."
-        : "Preview the exact payload and adjust privacy settings before sending";
-    /// <summary>The analysis type, and folder, of the answer shown in the Copilot pane.</summary>
-    public string AnalysisCaption { get => _analysisCaption; private set { _analysisCaption = value; Notify(); } }
     /// <summary>The user's preference. Fast scanning applies only when elevated and the drive is a whole local NTFS volume.</summary>
     public bool PreferFastMode
     {
@@ -199,11 +118,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         : _preferFastMode ? "Used for local NTFS drives; other drives use Standard mode. Reads protected folder metadata."
         : "Off. All drives are scanned in Standard mode.";
     public bool IsScanning { get => _isScanning; private set { _isScanning = value; NotifyState(); } }
-    public bool IsAnalyzing { get => _isAnalyzing; private set { _isAnalyzing = value; NotifyState(); } }
     public bool CanChooseDrive => !IsScanning && !_isRefreshing;
-    // Starting a scan cancels a running summary, so analysis does not block scanning.
     public bool CanScan => CanChooseDrive && SelectedDrive is not null;
-    public bool CanAnalyze => CanChooseDrive && !IsAnalyzing && HasSnapshot;
     public bool HasSnapshot => _snapshot is not null;
     public bool CanGoUp => _currentFolder?.Parent is not null;
     public string CurrentPath => _currentFolder?.Path ?? "Your drive, at a glance";
@@ -221,14 +137,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
-    public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
-    public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); } }
     /// <summary>The scan history and comparison bar on the results page.</summary>
     public bool ShowHistoryBar => HasSnapshot;
     public bool IsComparing => _comparison is not null;
     public bool CanCompare => HasSnapshot && !IsScanning && !_loadingComparison;
     public bool CanCompareWithPrevious => CanCompare && _previousScan is not null;
-    public bool CanExplainChanges => CanAnalyze && _comparison is not null;
     public string PreviousScanHint => _previousScan is { } previous
         ? $"Compare with the scan from {previous.CapturedAt.LocalDateTime:g}" : "No earlier saved scan of this drive yet";
     public string HistoryText { get => _historyText; private set { _historyText = value; Notify(); } }
@@ -255,12 +168,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
-    public MainWindow() : this(new CopilotAnalysis().AnalyzeAsync) { }
+    public MainWindow() : this(refreshDrives: true) { }
 
-    internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
+    internal MainWindow(bool refreshDrives = true,
         ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null)
     {
-        _analyze = analyze;
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
         _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
         Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
@@ -274,7 +186,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
         };
-        FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
         _throughputTimer.Tick += (_, _) =>
         {
             _throughput.Update(_throughputClock.Elapsed);
@@ -299,7 +210,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             _lifetime.Cancel();
             _scanCancellation?.Cancel();
-            _analysisCancellation?.Cancel();
             _comparisonCancellation?.Cancel();
             Activity.Dispose();
         };
@@ -308,16 +218,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
-            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
-            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
+        foreach (var name in new[] { nameof(IsScanning), nameof(CanChooseDrive), nameof(CanScan), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
+            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ResultsVolume), nameof(VolumeSummary) }) Notify(name);
         NotifyComparisonState();
     }
 
     private void NotifyComparisonState()
     {
         foreach (var name in new[] { nameof(ShowHistoryBar), nameof(IsComparing), nameof(CanCompare), nameof(CanCompareWithPrevious),
-            nameof(CanExplainChanges), nameof(PreviousScanHint) }) Notify(name);
+            nameof(PreviousScanHint) }) Notify(name);
     }
 
     private void ClearSnapshot()
@@ -328,13 +237,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Rows = [];
         Notify(nameof(Rows));
         Map.SetTiles([]);
-        _conversation = "";
-        _conversationPayload = null;
-        FollowUps.Clear();
         ScanNotice = "";
-        AnalysisText = Introduction;
-        AnalysisCaption = "";
-        AnalysisStatus = "No summary sent yet.";
         ResetHistory();
         NotifyState();
     }
@@ -384,7 +287,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal async Task StartScanAsync()
     {
         if (!CanScan || SelectedDrive is not { } selected) return;
-        bool summarizeAfterScan = AutoSummarize, fast = FastMode;
+        bool fast = FastMode;
         ScanSnapshot? completed = null;
         string outcome = "Failed";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -395,13 +298,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
         try
         {
-            if (IsAnalyzing)
-            {
-                // A new scan supersedes the previous scan's summary.
-                ScanStatus = "Stopping the previous Copilot summary...";
-                _analysisCancellation?.Cancel();
-                await _analysisTask;
-            }
             ClearSnapshot();
             ScanStatus = "Reading your drive...";
             ScanDetail = fast ? "Reading raw NTFS MFT records in large batches. No directory traversal or USN journal is required."
@@ -448,13 +344,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             IsScanning = false;
             Activity.EndScan(outcome, completed?.Elapsed);
         }
-        if (completed is not null && !cts.IsCancellationRequested)
-        {
-            // Saving to history runs alongside the automatic summary; neither waits for the other.
-            var remembering = RememberScanAsync(completed);
-            await SummarizeCompletedScanAsync(completed, summarizeAfterScan);
-            await remembering;
-        }
+        if (completed is not null && !cts.IsCancellationRequested) await RememberScanAsync(completed);
     }
 
     private static string Count(long count, string singular, string? plural = null) => $"{count:N0} {(count == 1 ? singular : plural ?? singular + "s")}";
@@ -494,21 +384,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _throughputHint = null;
         Notify(nameof(ScanDetailToolTip));
         ShowScanDetail();
-    }
-
-    internal async Task SummarizeCompletedScanAsync(ScanSnapshot snapshot, bool automaticallySummarize)
-    {
-        if (!automaticallySummarize || !AutoSummarize || _lifetime.IsCancellationRequested || !CanAnalyze
-            || !ReferenceEquals(_snapshot, snapshot) || ReferenceEquals(_automaticallySummarizedSnapshot, snapshot)) return;
-        _automaticallySummarizedSnapshot = snapshot;
-        var kind = AutomaticAnalysisType.Kind;
-        // RunAnalysisAsync claims the analysis slot before the payload is built, so manual review and new scans wait.
-        await RunAnalysisAsync(async ct =>
-        {
-            var payload = await Task.Run(() => AnalysisPayloadBuilder.Build(snapshot, kind, maskProfiles: true), ct);
-            // The user may have opted out, picked another analysis type or started over while the payload was being prepared.
-            return AutoSummarize && AutomaticAnalysisType.Kind == kind && ReferenceEquals(_snapshot, snapshot) ? payload : null;
-        });
     }
 
     private void CancelScan_Click(object sender, RoutedEventArgs e)
@@ -836,177 +711,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         else if (e.Key == Key.Back && _currentFolder?.Parent is { } parent) { Navigate(parent); e.Handled = true; }
     }
 
-    private async void Analyze_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanReview || _snapshot is not { } snapshot) return;
-        var type = SelectedAnalysisType;
-        var dialog = new ConsentWindow(snapshot, type.Kind, type.NeedsFolder ? FocusFolder : null) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved) return;
-        if (!CanAnalyze || !ReferenceEquals(_snapshot, snapshot))
-        {
-            if (!IsAnalyzing) AnalysisStatus = "The scan changed while the preview was open. Nothing was sent; review again.";
-            return;
-        }
-        await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved));
-    }
-
-    private async void ExplainChanges_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanExplainChanges || _comparison is not { } comparison) return;
-        var dialog = new ConsentWindow(comparison) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved) return;
-        await ExplainChangesAsync(comparison, approved);
-    }
-
-    /// <summary>Sends an approved comparison message, unless the comparison changed while it was being reviewed.</summary>
-    internal Task ExplainChangesAsync(ScanComparison comparison, AnalysisPayload approved)
-    {
-        if (!CanAnalyze || !ReferenceEquals(_comparison, comparison))
-        {
-            if (!IsAnalyzing) AnalysisStatus = "The comparison changed while the preview was open. Nothing was sent; review again.";
-            return Task.CompletedTask;
-        }
-        return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved), comparison: comparison);
-    }
-
-    private async void FollowUp_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.DataContext is string question) await AskFollowUpAsync(question);
-    }
-
-    /// <summary>Asks a suggested follow-up. It resends only the snapshot the conversation already shared, plus the question.</summary>
-    internal Task AskFollowUpAsync(string question)
-    {
-        if (_conversationPayload is not { } basis || !CanAnalyze) return Task.CompletedTask;
-        string earlier = _conversation;
-        return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question);
-    }
-
-    /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
-    /// <param name="comparison">Set when explaining a comparison with a saved scan rather than summarizing the scan.</param>
-    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null, ScanComparison? comparison = null)
-    {
-        if (_analysisCancellation is not null) return Task.CompletedTask;
-        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison);
-    }
-
-    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question, ScanComparison? comparison)
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        cts.CancelAfter(TimeSpan.FromMinutes(3));
-        _analysisCancellation = cts;
-        IsAnalyzing = true;
-        var previousFollowUps = FollowUps.ToArray();
-        FollowUps.Clear();
-        // A follow-up keeps the conversation above it; a new summary starts a fresh conversation.
-        string prefix = question is null ? "" : $"{_conversation}\n\n---\n\n**You asked:** {question}\n\n";
-        string subject = comparison is null ? "Summary" : "Explanation";
-        AnalysisStatus = question is not null ? "Asking Copilot..." : comparison is null ? "Preparing the folder summary..." : "Preparing the comparison...";
-        _pendingAnalysis = null;
-        bool sent = false, answered = false;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-        timer.Tick += (_, _) =>
-        {
-            if (_pendingAnalysis is not { } text) return;
-            // Follow-up suggestions become buttons, so their section is hidden from the streamed text.
-            AnalysisText = prefix + CopilotResponse.SplitFollowUps(text).Body;
-            _pendingAnalysis = null;
-            AnalysisStatus = "Receiving guidance... You can cancel at any time.";
-        };
-        try
-        {
-            var approved = await prepare(cts.Token);
-            cts.Token.ThrowIfCancellationRequested();
-            if (approved is null)
-            {
-                AnalysisStatus = "Automatic summary skipped. Nothing was sent.";
-                return;
-            }
-            AnalysisText = prefix;
-            if (question is null) AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
-            AnalysisStatus = question is not null ? "Asking Copilot..."
-                : comparison is null ? approved.Activity
-                : $"Explaining {approved.FolderCount} folder changes with Copilot...";
-            timer.Start();
-            var progress = new Progress<string>(text =>
-            {
-                if (ReferenceEquals(_analysisCancellation, cts) && !cts.IsCancellationRequested) _pendingAnalysis = text;
-            });
-            sent = true;
-            var (body, questions) = CopilotResponse.SplitFollowUps(await _analyze(approved, progress, cts.Token));
-            timer.Stop();
-            _conversation = prefix + body;
-            if (question is null)
-            {
-                _conversationPayload = approved;
-                _conversationIsComparison = comparison is not null;
-            }
-            AnalysisText = _conversation;
-            foreach (var suggestion in questions) FollowUps.Add(suggestion);
-            answered = true;
-            AnalysisStatus = question is not null
-                ? $"Answered from the same {(_conversationIsComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
-                : comparison is null ? $"{approved.Basis} AI-generated; verify before cleaning."
-                : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested && !sent)
-        {
-            AnalysisStatus = question is null ? $"{subject} cancelled. Nothing was sent." : "Question cancelled. Nothing was sent.";
-        }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
-        {
-            if (_pendingAnalysis is { } partial) AnalysisText = prefix + CopilotResponse.SplitFollowUps(partial).Body;
-            AnalysisStatus = "Analysis stopped (cancelled or timed out). Any partial advice is incomplete. Sent data cannot be recalled.";
-        }
-        catch (OperationCanceledException)
-        {
-            AnalysisStatus = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or TimeoutException
-            or System.ComponentModel.Win32Exception or Microsoft.Copilot.RemoteRpcException
-            or UnauthorizedAccessException or System.Text.Json.JsonException or AggregateException)
-        {
-            AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
-            AnalysisText = question is null
-                ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "Explain changes with Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
-                : $"{prefix}**Copilot could not answer.** {ex.Message}";
-        }
-        finally
-        {
-            timer.Stop();
-            _pendingAnalysis = null;
-            _analysisCancellation = null;
-            // A failed or cancelled follow-up keeps the earlier suggestions so another can be tried.
-            if (!answered && question is not null && FollowUps.Count == 0)
-                foreach (var suggestion in previousFollowUps) FollowUps.Add(suggestion);
-            IsAnalyzing = false;
-        }
-    }
-
-    private void CancelAnalysis_Click(object sender, RoutedEventArgs e)
-    {
-        _analysisCancellation?.Cancel();
-        AnalysisStatus = "Stopping Copilot...";
-    }
-
-    private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("Analysis types",
-        "Pick an analysis type in the Copilot pane, then use Review & summarize to preview and send it. Automatic summaries after a scan use the selected type; " +
-        "Selected folder needs a folder to be chosen, so automatic summaries use Largest folders instead.\n\n" +
-        string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
-        "\n\nNot available, because they need data the scanner does not capture:\n" +
-        string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
-        "\n\nEvery type shares at most 100 folders with sizes and file counts, never file contents or individual file names. Profile masking applies to every type, " +
-        "and Review & summarize always shows the exact message first. Advice is read-only: DiskVibe never deletes or changes files.");
-
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
-        "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
-        "When Summarize automatically after scanning is enabled, completing a scan sends the data of the selected analysis type (Largest folders unless you pick another): up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed.\n\n" +
-        "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
+        "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted or retained in results. It never opens user files or performs cleanup. Nothing is uploaded.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
-        "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
+        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names.");
 
     private void Permissions_Click(object sender, RoutedEventArgs e)
     {
@@ -1049,19 +759,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         dialog.SetResourceReference(BackgroundProperty, "BackgroundBrush");
         dialog.SourceInitialized += (_, _) => NativeWindow.ApplyTheme(dialog, IsLightTheme);
         dialog.ShowDialog();
-    }
-
-    private void CopilotHelp_Click(object sender, RoutedEventArgs e)
-    {
-        ShowInfo("Using GitHub Copilot",
-            "AI is optional. DiskVibe uses the GitHub Copilot CLI already installed on this PC and its existing sign-in; it does not bundle its own copy. It looks for COPILOT_CLI_PATH, then copilot.exe on PATH, then the WinGet install. You also need an eligible GitHub Copilot subscription. There is no DiskVibe account or Microsoft account requirement.\n\n" +
-            "Use the official GitHub Copilot CLI setup and external sign-in instructions. Return here and retry after installing and signing in. The app does not open a terminal, collect passwords, or silently retry requests.\n\n" +
-            "The setup documentation will open in your default browser. Scanning and folder browsing remain available without authentication.");
-        try
-        {
-            Process.Start(new ProcessStartInfo("https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli") { UseShellExecute = true });
-        }
-        catch (Win32Exception ex) { Notice = $"Could not open your browser: {ex.Message}. Visit GitHub Docs and search for Copilot CLI setup."; }
     }
 
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }

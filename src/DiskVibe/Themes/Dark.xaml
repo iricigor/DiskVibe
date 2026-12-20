@@ -43,6 +43,4 @@
     <SolidColorBrush x:Key="NoticeBackgroundBrush" Color="#33291D"/>
     <SolidColorBrush x:Key="NoticeBorderBrush" Color="#675135"/>
     <SolidColorBrush x:Key="NoticeForegroundBrush" Color="#F6D6A0"/>
-    <SolidColorBrush x:Key="CodeBackgroundBrush" Color="#101720"/>
-    <SolidColorBrush x:Key="CodeTextBrush" Color="#C5E4AC"/>
 </ResourceDictionary>

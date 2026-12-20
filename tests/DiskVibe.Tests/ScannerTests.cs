@@ -98,7 +98,6 @@ public sealed class ScannerTests : IDisposable
             Assert.True(lockedFolder.ListingIncomplete);
             Assert.False(snapshot.Root.ListingIncomplete);
             Assert.Equal(locked.FullName, Assert.Single(snapshot.Issues).Path);
-            Assert.Contains("\"incomplete\": true", AnalysisPayloadBuilder.Build(snapshot, false).SnapshotJson);
         }
         finally
         {
