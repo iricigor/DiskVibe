@@ -22,6 +22,17 @@
         <DataGrid Grid.Row="2" x:Name="ScanList" SelectionMode="Extended" SelectionChanged="ScanList_SelectionChanged"
                   MouseDoubleClick="ScanList_MouseDoubleClick" PreviewKeyDown="ScanList_PreviewKeyDown"
                   AutomationProperties.Name="Saved scans, newest first. Select one to compare or delete.">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                    <Setter Property="ToolTip" Value="{Binding ComparisonHint}"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ComparisonUnavailable}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+                            <Setter Property="Opacity" Value=".55"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Drive" Binding="{Binding Drive}" Width="*"/>
                 <DataGridTextColumn Header="Scanned" Binding="{Binding Captured}" SortMemberPath="Scan.CapturedAt" Width="145"/>

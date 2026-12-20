@@ -45,7 +45,8 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
    **Restart as administrator**. It explains the trade-off and asks before restarting through Windows'
-   administrator prompt; a restart discards current in-memory results (saved scan history is kept).
+   administrator prompt in a dialog matching the app's light/dark theme. **Keep Standard mode** is the default;
+   a restart discards current in-memory results (saved scan history is kept).
 4. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is used for whole local NTFS drives
    when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
 5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
@@ -76,6 +77,8 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    and free space), the biggest space users and what is worth checking; every type ends with three suggested
    follow-up questions shown as buttons.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
+   Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
+   as chat buttons; Copilot is asked to keep each to eight words and 60 characters, without full paths or repeated sizes.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
 9. Pick the **Analysis type** at the top of the Copilot pane. The text below the choices says what the type
@@ -102,11 +105,14 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
     scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
     changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
     comparing, **Explain changes with Copilot…** previews a bounded comparison message and sends it only after
-    you confirm. **Scan history** on This PC lists, deletes and stops saving scans.
+    you confirm.     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
+    and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
+    reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
 
 ### Disk activity monitor
 
-**Monitor performance** is optional and off by default. While it is on, DiskVibe reads the local Windows
+**Monitor performance** is an optional on/off switch, initially off. Its choice is saved locally and monitoring
+starts automatically on the next launch when enabled. While it is on, DiskVibe reads the local Windows
 PhysicalDisk performance counters once per second (the source Performance Monitor uses; no administrator
 access needed) and shows one row per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`, with its
 storage type:
@@ -114,7 +120,8 @@ storage type:
 - **Active time** (%): the share of the last second in which the disk had at least one request in progress
   (100 − `% Idle Time`). 100% means continuously busy, not that the disk reached its maximum speed.
 - **Read** and **Write** in bytes per second (binary units such as MiB/s), **I/O operations** (completed requests per
-  second) and **Response time** (average milliseconds per request), with a one-minute active-time graph.
+  second) and **Response time** (average milliseconds per request). Each metric has a one-minute graph:
+  active time uses 0-100%; the other graphs scale independently to their labelled maximum, with gaps for missing values.
 
 Drive letters on the same physical disk share one row because they share its activity; they are not independent
 devices. A virtual disk (VHD/VHDX) is a file stored on another disk, so its activity also appears on that disk.
@@ -128,8 +135,9 @@ Windows reports per-app activity per disk only to administrator tracing tools su
 DiskVibe does not use.
 
 Monitoring stays available during a scan: the results page has its own **Monitor performance** button, and the live
-panel takes the place of the still-empty space map. Samples taken during a scan are shaded and the scanned drive's
-disk is marked. When the scan completes, is cancelled or fails, DiskVibe keeps an **activity report** for it in memory
+panel takes the place of the still-empty space map. During a scan only the physical disk holding that drive is shown;
+unidentified, network and optical drives show an explanation instead of unrelated disks. Samples taken during a scan are shaded.
+When the scan completes, is cancelled or fails, DiskVibe keeps an **activity report** for it in memory
 (it is not saved to scan history): drive,
 scan method, outcome, duration, the average and peak of each metric for every disk, and DiskVibe's I/O during the
 scan. **View report** and **Copy report** show it as plain text, for example to compare scan methods. Monitoring

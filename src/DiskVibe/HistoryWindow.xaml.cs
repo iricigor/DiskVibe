@@ -57,7 +57,7 @@ public partial class HistoryWindow : Window
         var selected = ScanList.SelectedItems.OfType<HistoryRow>().Select(r => r.Scan.Id).ToHashSet();
         try
         {
-            Rows = _store.List().Select(scan => new HistoryRow(scan, scan.Id == _currentId, IsComparable(scan))).ToArray();
+            Rows = _store.List().Select(scan => new HistoryRow(scan, scan.Id == _currentId, IsComparable(scan), _current is not null)).ToArray();
             long bytes = Rows.Sum(r => r.Scan.FileBytes);
             Summary.Text = Rows.Count == 0 ? "No saved scans."
                 : $"{Rows.Count} saved {(Rows.Count == 1 ? "scan" : "scans")}  •  {ByteSize.Format(bytes)} on this PC";
@@ -148,8 +148,12 @@ public partial class HistoryWindow : Window
     }
 }
 
-public sealed record HistoryRow(SavedScanInfo Scan, bool IsCurrent, bool CanCompare)
+public sealed record HistoryRow(SavedScanInfo Scan, bool IsCurrent, bool CanCompare, bool ComparisonMode = false)
 {
+    public bool ComparisonUnavailable => ComparisonMode && !CanCompare;
+    public string? ComparisonHint => !ComparisonUnavailable ? null : IsCurrent
+        ? "These are the open results. Select another scan of the same drive to compare."
+        : "Only scans of the currently scanned drive and scope can be compared. This entry can still be deleted.";
     public string Drive => DriveName(Scan.VolumeLabel, Scan.VolumeRoot, Scan.Scope) + (IsCurrent ? "  •  the open results" : "");
     public string Captured => Scan.CapturedAt.LocalDateTime.ToString("g");
     public string Method => Scan.Method.Contains("MFT", StringComparison.OrdinalIgnoreCase) ? "Fast NTFS MFT"

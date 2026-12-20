@@ -197,6 +197,7 @@ public static partial class AnalysisPayloadBuilder
            "**Not measured:**" that lists possible reasons (protected or skipped areas, compression, sparse files, filesystem
            metadata) without claiming which one applies.
         5. "## Follow-up questions": exactly 3 short questions the user could ask next about where the space goes, as bullets.
+        {{FollowUpGuidance}}
         Never add a subfolder to the folder that contains it. Quote sizes and shares as given; never write byte counts.
         Sizes are logical file lengths, not allocated space.
         {{Safety}}
@@ -218,6 +219,7 @@ public static partial class AnalysisPayloadBuilder
            re-created, personal files, or losing the option to roll back Windows.
         4. "## Follow-up questions": exactly 3 short questions the user could ask next, as bullets, such as how to safely clear
            a specific candidate.
+        {{FollowUpGuidance}}
         If candidates is empty, say that no well-known cleanup locations were found and suggest the Largest folders or
         Space distribution analysis instead. Quote sizes as given; never write byte counts.
         Sizes are logical file lengths, not allocated space.
@@ -240,6 +242,7 @@ public static partial class AnalysisPayloadBuilder
            temporary files, installers, logs, containers or VMs, build artifacts), only when the data supports it,
            each with a safe manual step.
         4. "## Follow-up questions": exactly 3 short questions the user could ask next about this folder, as bullets.
+        {{FollowUpGuidance}}
         Quote sizes and shares as given; never write byte counts. Sizes are logical file lengths, not allocated space.
         {{Safety}}
 

@@ -97,6 +97,7 @@ public sealed class ScanComparison
     public const int DefaultLargestChanges = 100;
     private readonly SavedScan _baseline;
     private readonly Dictionary<FolderEntry, int> _matched = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<FolderEntry, int> _anchors = new(ReferenceEqualityComparer.Instance);
     private readonly FolderEntry?[] _currentOf;
     private readonly List<int>?[] _childrenOf;
 
@@ -136,6 +137,7 @@ public sealed class ScanComparison
     public static ScanComparison Create(ScanSnapshot current, SavedScan baseline, int largestChanges = DefaultLargestChanges,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!ScanHistoryStore.SameScope(current.Scope, baseline.Info.Scope))
             throw new ArgumentException("The saved scan covers a different drive or folder than this scan.", nameof(baseline));
         var comparison = new ScanComparison(current, baseline);
@@ -162,9 +164,8 @@ public sealed class ScanComparison
             var kind = delta > 0 ? FolderChangeKind.Grown : delta < 0 ? FolderChangeKind.Shrunk : FolderChangeKind.Unchanged;
             return new(folder.Path, kind, before.RecursiveBytes, folder.RecursiveBytes) { Incomplete = folder.Incomplete || before.Incomplete };
         }
-        for (var ancestor = folder.Parent; ancestor is not null; ancestor = ancestor.Parent)
+        if (folder.Parent is { } parent && FindAnchor(parent) is int anchor)
         {
-            if (!_matched.TryGetValue(ancestor, out int anchor)) continue;
             var recorded = _baseline.Folders[anchor];
             // The saved scan could not fully list the nearest recorded ancestor, so it cannot tell whether this folder existed.
             if (recorded.ListingIncomplete)
@@ -181,6 +182,21 @@ public sealed class ScanComparison
         }
         // Unreachable for comparisons made by Create, which always match the roots.
         return new(folder.Path, FolderChangeKind.NotRecordedBefore, null, folder.RecursiveBytes) { Incomplete = true };
+    }
+
+    private int? FindAnchor(FolderEntry folder)
+    {
+        var ancestor = folder;
+        int anchor;
+        while (!_matched.TryGetValue(ancestor, out anchor) && !_anchors.TryGetValue(ancestor, out anchor))
+        {
+            if (ancestor.Parent is not { } parent) return null;
+            ancestor = parent;
+        }
+        // Cache unrecorded ancestors once, rather than walking the same deep chain for every descendant.
+        for (var current = folder; !ReferenceEquals(current, ancestor); current = current.Parent!)
+            _anchors.TryAdd(current, anchor);
+        return anchor;
     }
 
     /// <summary>Change in bytes of files directly inside the folder, or null when the folder was not recorded before.</summary>

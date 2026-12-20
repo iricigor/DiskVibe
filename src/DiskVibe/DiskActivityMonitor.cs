@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Media;
 using DiskVibe.Core;
 
@@ -28,12 +29,19 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _createSource = createSource;
         _drives = drives;
         Interval = interval ?? TimeSpan.FromSeconds(1);
+        VisibleDisks = CollectionViewSource.GetDefaultView(Disks);
+        VisibleDisks.Filter = item => _recorder is null || ((DiskActivityRow)item).Disk.Holds(_recorder.Root);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public TimeSpan Interval { get; }
     /// <summary>One row per physical disk, in disk-number order.</summary>
     public ObservableCollection<DiskActivityRow> Disks { get; } = [];
+    public ICollectionView VisibleDisks { get; }
+    public bool HasScanDisk => !IsScanning || !VisibleDisks.IsEmpty;
+    public string ScanDiskUnavailable => _recorder is { } recorder
+        ? $"Windows has not identified a local physical disk holding {recorder.Root.TrimEnd('\\')}. Network and optical drives have no local disk row."
+        : "";
     public bool IsRunning
     {
         get => _isRunning;
@@ -110,6 +118,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _recorder = new ScanActivityRecorder(root, method, Interval, ProcessIo.Current());
         _recorderObserved = IsRunning;
         ScanContext = $"Scanning {root.TrimEnd('\\')} with {method}. Samples taken during the scan are shaded.";
+        RefreshVisibleDisks();
         LastReport = null;
     }
 
@@ -124,6 +133,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _recorder = null;
         _recorderObserved = false;
         ScanContext = "";
+        RefreshVisibleDisks();
     }
 
     private async Task RunAsync(CancellationTokenSource loop)
@@ -177,6 +187,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
             foreach (var row in Disks)
                 Update(row, new DiskActivity(row.Disk.Instance) { Number = row.Disk.Number, Volumes = row.Disk.Volumes }, scanning);
         }
+        RefreshVisibleDisks();
         ProcessText = sample.ProcessRate is { } rate
             ? $"DiskVibe (this app, all drives): read {ActivityFormat.Rate(rate.ReadBytesPerSecond)}, write {ActivityFormat.Rate(rate.WriteBytesPerSecond)}, other {ActivityFormat.Rate(rate.OtherBytesPerSecond)}"
             : sample.Process is null ? "DiskVibe's own I/O: not reported by Windows." : "DiskVibe (this app, all drives): measuring...";
@@ -201,6 +212,13 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         row.Update(disk, string.Join(" • ", details), string.Join(" ", notes), scanning, target);
     }
 
+    private void RefreshVisibleDisks()
+    {
+        VisibleDisks.Refresh();
+        Notify(nameof(HasScanDisk));
+        Notify(nameof(ScanDiskUnavailable));
+    }
+
     public void Dispose() => Stop();
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
@@ -218,6 +236,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
 public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
 {
     private readonly Queue<double?> _history = new();
+    private readonly Queue<double?> _reads = new(), _writes = new(), _transfers = new(), _responses = new();
     private readonly Queue<bool> _marks = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -240,6 +259,14 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
     public string Summary => $"Read {Read}  •  Write {Write}  •  I/O {Transfers}  •  Response {Response}";
     /// <summary>Active time per sample, oldest first; null where Windows reported no value.</summary>
     public double?[] History { get; private set; } = [];
+    public double?[] ReadHistory => _reads.ToArray();
+    public double?[] WriteHistory => _writes.ToArray();
+    public double?[] TransferHistory => _transfers.ToArray();
+    public double?[] ResponseHistory => _responses.ToArray();
+    public string ReadScale => $"Read (max {ActivityFormat.Rate(Peak(_reads))})";
+    public string WriteScale => $"Write (max {ActivityFormat.Rate(Peak(_writes))})";
+    public string TransferScale => $"I/O (max {ActivityFormat.PerSecond(Peak(_transfers))})";
+    public string ResponseScale => $"Response (max {ActivityFormat.Milliseconds(Peak(_responses))})";
     /// <summary>Whether a scan was running at each history sample.</summary>
     public bool[] ScanMarks { get; private set; } = [];
 
@@ -250,12 +277,24 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
         Note = note;
         IsScanTarget = target;
         _history.Enqueue(disk.ActivePercent);
+        Add(_reads, disk.ReadBytesPerSecond);
+        Add(_writes, disk.WriteBytesPerSecond);
+        Add(_transfers, disk.TransfersPerSecond);
+        Add(_responses, disk.ResponseMilliseconds);
         _marks.Enqueue(scanning);
         while (_history.Count > DiskActivityMonitor.HistoryLength) _history.Dequeue();
         while (_marks.Count > DiskActivityMonitor.HistoryLength) _marks.Dequeue();
         History = _history.ToArray();
         ScanMarks = _marks.ToArray();
         PropertyChanged?.Invoke(this, new(string.Empty));
+    }
+
+    private static double? Peak(IEnumerable<double?> values) => values.Max();
+
+    private static void Add(Queue<double?> history, double? value)
+    {
+        history.Enqueue(value);
+        while (history.Count > DiskActivityMonitor.HistoryLength) history.Dequeue();
     }
 }
 
@@ -268,6 +307,7 @@ public sealed class ActivityGraph : FrameworkElement
     public static readonly DependencyProperty StrokeProperty = Register<Brush?>(nameof(Stroke), null);
     public static readonly DependencyProperty TrackProperty = Register<Brush?>(nameof(Track), null);
     public static readonly DependencyProperty MarkFillProperty = Register<Brush?>(nameof(MarkFill), null);
+    public static readonly DependencyProperty MaximumProperty = Register<double>(nameof(Maximum), 100);
 
     public IReadOnlyList<double?> Values { get => (IReadOnlyList<double?>)GetValue(ValuesProperty); set => SetValue(ValuesProperty, value); }
     public IReadOnlyList<bool> Marks { get => (IReadOnlyList<bool>)GetValue(MarksProperty); set => SetValue(MarksProperty, value); }
@@ -275,6 +315,8 @@ public sealed class ActivityGraph : FrameworkElement
     public Brush? Stroke { get => (Brush?)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
     public Brush? Track { get => (Brush?)GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
     public Brush? MarkFill { get => (Brush?)GetValue(MarkFillProperty); set => SetValue(MarkFillProperty, value); }
+    /// <summary>Fixed scale, or zero to scale to the largest reported value in this history.</summary>
+    public double Maximum { get => (double)GetValue(MaximumProperty); set => SetValue(MaximumProperty, value); }
 
     private static DependencyProperty Register<T>(string name, T value) => DependencyProperty.Register(name, typeof(T), typeof(ActivityGraph),
         new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -294,7 +336,8 @@ public sealed class ActivityGraph : FrameworkElement
         int capacity = Math.Max(2, Math.Max(Capacity, values.Count));
         double step = width / (capacity - 1);
         double X(int i) => (capacity - values.Count + i) * step;
-        double Y(double value) => height - 1 - Math.Clamp(value, 0, 100) / 100 * (height - 2);
+        double maximum = Maximum > 0 ? Maximum : Math.Max(1, values.Max() ?? 0);
+        double Y(double value) => height - 1 - Math.Clamp(value, 0, maximum) / maximum * (height - 2);
 
         dc.PushOpacity(0.22);
         for (int i = 0; i < values.Count && i < marks.Count; i++)

@@ -177,17 +177,19 @@ public sealed partial class ScanHistoryStore
 
     /// <summary>Reads a saved scan's folders.</summary>
     /// <exception cref="InvalidDataException">The file is damaged or not a DiskVibe history file.</exception>
-    public SavedScan Load(SavedScanInfo scan)
+    public SavedScan Load(SavedScanInfo scan, CancellationToken cancellationToken = default)
     {
         lock (_gate)
         {
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 using var reader = OpenReader(FileFor(Validate(scan.Id)));
                 var info = ReadHeader(reader, scan.Id) ?? throw new InvalidDataException("This is not a DiskVibe scan history file.");
                 var folders = new List<SavedFolder>(Math.Min(info.RecordedFolders, 1_000_000));
                 while (ReadLine(reader) is { } line)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (line.Length == 0) continue;
                     if (folders.Count >= info.RecordedFolders) throw new InvalidDataException("The saved scan has more folders than its summary lists.");
                     folders.Add(JsonSerializer.Deserialize<SavedFolder>(line, JsonOptions) ?? throw new InvalidDataException("The saved scan contains an empty folder entry."));

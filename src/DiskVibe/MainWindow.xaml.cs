@@ -45,8 +45,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private Task _analysisTask = Task.CompletedTask;
     private VolumeInfo? _pressedDrive;
     private readonly ScanHistoryStore _history;
+    private readonly string _performanceSettingsPath;
     private SavedScanInfo? _savedScan, _previousScan;
     private ScanComparison? _comparison;
+    private ScanComparison? _cachedComparison;
+    private CancellationTokenSource? _comparisonCancellation;
     private int _comparisonRequest;
     private bool _loadingComparison, _conversationIsComparison;
     private string _historyText = "", _comparisonDetail = "", _comparisonWarnings = "";
@@ -67,6 +70,22 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public ObservableCollection<VolumeInfo> Drives { get; } = [];
     /// <summary>Optional local disk-activity monitor, offered on This PC and kept available during scans.</summary>
     public DiskActivityMonitor Activity { get; }
+    public bool MonitorPerformance
+    {
+        get => Activity.IsRunning;
+        set
+        {
+            if (value == Activity.IsRunning) return;
+            if (value) Activity.Start();
+            else Activity.Stop();
+            Notify();
+            try { new PerformanceSettings(value).Save(_performanceSettingsPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Notice = $"Monitoring changed, but its startup preference could not be saved: {ex.Message}";
+            }
+        }
+    }
     public ICollectionView DriveView { get; }
     public IReadOnlyList<FolderRow> Rows { get; private set; } = [];
     /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
@@ -239,10 +258,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow() : this(new CopilotAnalysis().AnalyzeAsync) { }
 
     internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
-        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null)
+        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null)
     {
         _analyze = analyze;
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
+        _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
         Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
         InitializeComponent();
         DriveView = CollectionViewSource.GetDefaultView(Drives);
@@ -261,6 +281,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ShowScanDetail();
         };
         DataContext = this;
+        try
+        {
+            if (PerformanceSettings.Load(_performanceSettingsPath).MonitorPerformance)
+            {
+                Activity.Start();
+                Notify(nameof(MonitorPerformance));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            Notice = $"The monitoring startup preference could not be read: {ex.Message}. Monitoring is off.";
+        }
         Map.FolderClicked += Navigate;
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
         Closing += (_, _) =>
@@ -268,6 +300,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _lifetime.Cancel();
             _scanCancellation?.Cancel();
             _analysisCancellation?.Cancel();
+            _comparisonCancellation?.Cancel();
             Activity.Dispose();
         };
     }
@@ -501,6 +534,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void ResetHistory()
     {
         _comparisonRequest++;
+        _comparisonCancellation?.Cancel();
+        _cachedComparison = null;
         _loadingComparison = false;
         _savedScan = _previousScan = null;
         _historyError = null;
@@ -545,6 +580,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _previousScan = scans.FirstOrDefault(s => s.Id != _savedScan?.Id && ScanHistoryStore.SameScope(s.Scope, snapshot.Scope)
             && s.CapturedAt < snapshot.CapturedAt);
         if (_comparison is { } comparison && !scans.Any(s => s.Id == comparison.Baseline.Id)) SetComparison(null);
+        if (_cachedComparison is { } cached && !scans.Any(s => s.Id == cached.Baseline.Id)) _cachedComparison = null;
         UpdateHistoryText();
         NotifyComparisonState();
     }
@@ -553,29 +589,46 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal async Task CompareAsync(SavedScanInfo? baseline)
     {
         int request = ++_comparisonRequest;
+        _comparisonCancellation?.Cancel();
         if (baseline is null || _snapshot is not { } snapshot)
         {
             _loadingComparison = false;
             SetComparison(null);
             return;
         }
+        if (_cachedComparison is { } cached && ReferenceEquals(cached.Current, snapshot) && cached.Baseline.Id == baseline.Id)
+        {
+            _loadingComparison = false;
+            _historyError = null;
+            SetComparison(cached);
+            return;
+        }
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _comparisonCancellation = cancellation;
         _loadingComparison = true;
         _historyError = null;
         HistoryText = $"Opening the scan from {baseline.CapturedAt.LocalDateTime:g}...";
         NotifyComparisonState();
         try
         {
-            var comparison = await Task.Run(() => ScanComparison.Create(snapshot, _history.Load(baseline)));
+            var comparison = await Task.Run(() => ScanComparison.Create(snapshot, _history.Load(baseline, cancellation.Token),
+                cancellationToken: cancellation.Token), cancellation.Token);
             if (request != _comparisonRequest || !ReferenceEquals(_snapshot, snapshot)) return;
             _loadingComparison = false;
+            _cachedComparison = comparison;
             SetComparison(comparison);
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
         {
             if (request != _comparisonRequest || !ReferenceEquals(_snapshot, snapshot)) return;
             _loadingComparison = false;
             _historyError = $"The scan from {baseline.CapturedAt.LocalDateTime:g} could not be opened: {ex.Message}";
             SetComparison(null);
+        }
+        finally
+        {
+            if (ReferenceEquals(_comparisonCancellation, cancellation)) _comparisonCancellation = null;
         }
     }
 
@@ -958,13 +1011,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Permissions_Click(object sender, RoutedEventArgs e)
     {
         if (!CanChooseDrive) return;
-        string explanation = $"Current access: {(_isElevated ? "Administrator" : "Standard user")}.\n\n" +
-            "Fast MFT reads the NTFS Master File Table directly in batches instead of traversing folders. It requires administrator access and a local NTFS drive. No USN journal is created or modified. ReFS, FAT/exFAT and network drives use Standard mode.\n\n" +
-            "Raw MFT access can expose protected folder names and file sizes even when normal folder permissions deny traversal. Reparse subtrees are excluded. Each file ID is counted once; hard-link aliases, alternate streams and NTFS internal records are omitted. Results are logical sizes, not allocated storage or a point-in-time snapshot.\n\n" +
-            "Standard mode uses two directory workers with your normal access permissions. It remains available without elevation. Scan speed depends on volume size and storage speed; no fixed completion time is guaranteed.";
-        if (_isElevated) { ShowInfo("Scan modes & permissions", explanation); return; }
-        if (MessageBox.Show(this, explanation + "\n\nRestart DiskVibe as administrator? This closes the current app and discards its in-memory results. Choose No to continue in Standard mode.",
-            "Choose scan access", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var dialog = new ScanAccessWindow(_isElevated) { Owner = this };
+        if (dialog.ShowDialog() != true || _isElevated) return;
         try
         {
             string executable = Environment.ProcessPath ?? throw new InvalidOperationException("The application executable could not be located.");
@@ -1017,8 +1065,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
-
-    private void MonitorActivity_Click(object sender, RoutedEventArgs e) => Activity.Toggle();
 
     private void ActivityReport_Click(object sender, RoutedEventArgs e)
     {
