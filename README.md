@@ -10,6 +10,14 @@ and double-click it, or use `DiskVibe-Setup-win-x64.exe` for a per-user installa
 and an optional desktop shortcut. Both executables carry the DiskVibe icon; the installer needs no administrator
 rights. No installer, terminal or app account is required for disk browsing.
 
+Use **Updates** in the title bar from either the drives or results page to check the latest stable
+GitHub release, see your installed version, or open the releases page. Nothing is checked or installed
+at startup. **Download & install** downloads the Windows x64 installer, verifies its size and GitHub
+SHA-256 digest, and opens the installer only after you click. Finish running scans or analyses first.
+The installer upgrades an installed copy; for portable users it creates a per-user installation rather
+than replacing the portable executable. Follow the installer prompts and launch the installed version.
+Network errors or a missing verified installer leave the releases-page link available for manual updates.
+
 For development, install the .NET 10 SDK on Windows:
 
 ```powershell
