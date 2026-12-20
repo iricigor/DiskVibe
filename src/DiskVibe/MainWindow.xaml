@@ -447,7 +447,20 @@
 
                     <Border Grid.Column="2" x:Name="InsightsPane" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                         <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/><RowDefinition Height="6*"/>
+                                <RowDefinition MaxHeight="116">
+                                    <RowDefinition.Style>
+                                        <Style TargetType="RowDefinition">
+                                            <Setter Property="Height" Value="*"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowFollowUps}" Value="False"><Setter Property="Height" Value="0"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </RowDefinition.Style>
+                                </RowDefinition>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
                             <StackPanel Margin="0,0,0,10">
                                 <DockPanel>
                                     <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
@@ -501,9 +514,10 @@
                                                         AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
                                 </DockPanel>
                             </Border>
-                            <StackPanel Grid.Row="2" Margin="0,6,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
+                            <Grid Grid.Row="2" Margin="0,6,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                                 <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -521,9 +535,10 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                 </ScrollViewer>
-                            </StackPanel>
+                            </Grid>
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
-                                <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="16" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                           ToolTip="{Binding AnalysisStatus}" FontSize="11" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
                                 <Button Content="Explain changes with Copilot…" Click="ExplainChanges_Click" IsEnabled="{Binding CanExplainChanges}" Padding="10,6" Margin="0,0,0,8"
                                         Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"
                                         ToolTip="Preview the comparison summary and privacy options before sending"/>
