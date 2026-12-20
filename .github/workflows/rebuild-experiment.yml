@@ -1,0 +1,153 @@
+# EXPERIMENT — do not merge.
+# Rebuilds the exact v0.1.60 source (commit 43f6b29) on fresh GitHub-hosted runners with the
+# same version number and .NET SDK, then compares the output with the published v0.1.60 assets.
+# Nothing is published and no built executable is run.
+name: Rebuild v0.1.60 experiment
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SOURCE_COMMIT: 43f6b2979887fae93e6cf8458b15f22ebb0a952e
+  APP_VERSION: 0.1.60
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Runner identity
+        shell: pwsh
+        run: |
+          "Runner: $env:RUNNER_NAME  Host: $env:COMPUTERNAME  Image: $env:ImageOS $env:ImageVersion"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.405'
+      - name: Build and test
+        run: dotnet test DiskVibe.sln -c Release --verbosity minimal
+      - name: Publish Windows app
+        run: dotnet publish src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ env.APP_VERSION }} -o artifacts\DiskVibe
+      - name: Hash published executable
+        shell: pwsh
+        run: Get-FileHash artifacts\DiskVibe\DiskVibe.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  DiskVibe.exe" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiskVibe-win-x64
+          path: artifacts\DiskVibe\
+
+  package:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - name: Runner identity
+        shell: pwsh
+        run: |
+          "Runner: $env:RUNNER_NAME  Host: $env:COMPUTERNAME  Image: $env:ImageOS $env:ImageVersion"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: DiskVibe-win-x64
+          path: artifacts\DiskVibe
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_6_1/innosetup-6.6.1.exe' -OutFile $installer
+          if ((Get-AuthenticodeSignature $installer).Status -ne 'Valid') { throw "Invalid Inno Setup signature." }
+          $compilerDirectory = Join-Path $env:RUNNER_TEMP 'inno'
+          $setup = Start-Process $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/PORTABLE=1', '/NOICONS', "/DIR=`"$compilerDirectory`"" -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup installation failed: $($setup.ExitCode)" }
+      - name: Build installer and stage standalone executable
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" /Q "/DAppVersion=$env:APP_VERSION" packaging\DiskVibe.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed." }
+          Copy-Item artifacts\DiskVibe\DiskVibe.exe artifacts\release\DiskVibe.exe
+          "DiskVibe.exe LastWriteTimeUtc: $((Get-Item artifacts\DiskVibe\DiskVibe.exe).LastWriteTimeUtc.ToString('o'))"
+          Get-FileHash artifacts\release\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" }
+      - name: Save rebuilt artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiskVibe-release-win-x64
+          path: artifacts\release\*.exe
+          if-no-files-found: error
+
+      # Everything below is analysis only; it never runs the downloaded or rebuilt executables.
+      - name: Compare with published v0.1.60
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.60 --repo $env:GITHUB_REPOSITORY --dir artifacts\published --pattern '*.exe'
+          if ($LASTEXITCODE -ne 0) { throw "Could not download v0.1.60 assets." }
+          Add-Type -TypeDefinition @'
+          using System; using System.Collections.Generic; using System.IO; using System.Text;
+          public static class ByteDiff {
+            public static string Describe(string a, string b) {
+              var x = File.ReadAllBytes(a); var y = File.ReadAllBytes(b);
+              var sb = new StringBuilder();
+              sb.AppendLine($"  sizes: {x.Length} vs {y.Length}");
+              int n = Math.Min(x.Length, y.Length); long differing = 0; var ranges = new List<(int, int)>();
+              for (int i = 0; i < n; i++) {
+                if (x[i] == y[i]) continue;
+                differing++;
+                if (ranges.Count > 0 && i - ranges[^1].Item2 <= 16) ranges[^1] = (ranges[^1].Item1, i);
+                else ranges.Add((i, i));
+              }
+              int suffix = 0;
+              while (suffix < n && x[x.Length - 1 - suffix] == y[y.Length - 1 - suffix]) suffix++;
+              sb.AppendLine($"  differing bytes over common length: {differing} in {ranges.Count} range(s); identical trailing bytes: {suffix}");
+              foreach (var (s, e) in ranges.GetRange(0, Math.Min(ranges.Count, 25))) {
+                sb.AppendLine($"  0x{s:X8}-0x{e:X8} ({e - s + 1} bytes)  published={Convert.ToHexString(x, s, Math.Min(e - s + 1, 32))}  rebuilt={Convert.ToHexString(y, s, Math.Min(e - s + 1, 32))}");
+              }
+              return sb.ToString();
+            }
+          }
+          '@
+          foreach ($name in 'DiskVibe.exe', 'DiskVibe-Setup-win-x64.exe') {
+            $published = (Get-FileHash "artifacts\published\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $rebuilt = (Get-FileHash "artifacts\release\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$name"
+            "  published: $published"
+            "  rebuilt:   $rebuilt"
+            if ($published -eq $rebuilt) { "  RESULT: byte-for-byte identical" }
+            else {
+              "  RESULT: different"
+              [ByteDiff]::Describe((Resolve-Path "artifacts\published\$name"), (Resolve-Path "artifacts\release\$name"))
+            }
+          }
+      - name: Check whether the installer compiler is deterministic
+        shell: pwsh
+        run: |
+          # Same input twice, then the same input with only the payload's file timestamp changed.
+          $iscc = "$env:RUNNER_TEMP\inno\ISCC.exe"
+          $out = New-Item -ItemType Directory artifacts\determinism -Force
+          & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/O$out" /Fsame-input packaging\DiskVibe.iss
+          $first = (Get-FileHash artifacts\release\DiskVibe-Setup-win-x64.exe).Hash
+          $second = (Get-FileHash "$out\same-input.exe").Hash
+          "Recompile with identical input: $(if ($first -eq $second) { 'identical' } else { 'DIFFERENT' })"
+          (Get-Item artifacts\DiskVibe\DiskVibe.exe).LastWriteTimeUtc = [datetime]::new(2026, 12, 20, 11, 24, 30, [DateTimeKind]::Utc)
+          & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/O$out" /Ftouched packaging\DiskVibe.iss
+          $touched = (Get-FileHash "$out\touched.exe").Hash
+          "Recompile after changing only DiskVibe.exe's timestamp: $(if ($first -eq $touched) { 'identical' } else { 'different' })"
+      - name: Microsoft Defender scan (informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $mpcmd = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          & $mpcmd -SignatureUpdate | Out-Host
+          Get-MpComputerStatus | Format-List AMProductVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, RealTimeProtectionEnabled | Out-Host
+          foreach ($file in Get-ChildItem artifacts\release\*.exe, artifacts\published\*.exe) {
+            "--- $($file.FullName)"
+            & $mpcmd -Scan -ScanType 3 -File $file.FullName -DisableRemediation | Out-Host
+            "exit code: $LASTEXITCODE"
+          }
