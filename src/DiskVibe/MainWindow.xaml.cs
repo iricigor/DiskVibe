@@ -25,11 +25,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private Dictionary<FolderEntry, FolderEntry[]> _children = [];
     private CancellationTokenSource? _scanCancellation, _analysisCancellation;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly ScanThroughput _throughput = new();
-    private readonly Stopwatch _throughputClock = new();
-    private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private ScanProgress? _scanProgress;
-    private string? _throughputHint;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
     private bool _preferFastMode = true;
@@ -44,16 +39,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _analysisCaption = "";
     private Task _analysisTask = Task.CompletedTask;
     private VolumeInfo? _pressedDrive;
-    private readonly ScanHistoryStore _history;
-    private readonly string _performanceSettingsPath;
-    private SavedScanInfo? _savedScan, _previousScan;
-    private ScanComparison? _comparison;
-    private ScanComparison? _cachedComparison;
-    private CancellationTokenSource? _comparisonCancellation;
-    private int _comparisonRequest;
-    private bool _loadingComparison, _conversationIsComparison;
-    private string _historyText = "", _comparisonDetail = "", _comparisonWarnings = "";
-    private string? _historyError;
     private const string Introduction = """
         ### Scan a drive to get a summary
 
@@ -68,24 +53,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ObservableCollection<VolumeInfo> Drives { get; } = [];
-    /// <summary>Optional local disk-activity monitor, offered on This PC and kept available during scans.</summary>
-    public DiskActivityMonitor Activity { get; }
-    public bool MonitorPerformance
-    {
-        get => Activity.IsRunning;
-        set
-        {
-            if (value == Activity.IsRunning) return;
-            if (value) Activity.Start();
-            else Activity.Stop();
-            Notify();
-            try { new PerformanceSettings(value).Save(_performanceSettingsPath); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Notice = $"Monitoring changed, but its startup preference could not be saved: {ex.Message}";
-            }
-        }
-    }
     public ICollectionView DriveView { get; }
     public IReadOnlyList<FolderRow> Rows { get; private set; } = [];
     /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
@@ -215,27 +182,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string VolumeSummary => DisplayVolume is { } drive
         ? $"{ByteSize.Format(drive.UsedBytes)} used  •  {ByteSize.Format(drive.FreeBytes)} free  •  {ByteSize.Format(drive.TotalBytes)} total" : "";
     public string ScanStatus { get => _scanStatus; private set { _scanStatus = value; Notify(); } }
-    public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); Notify(nameof(ScanDetailToolTip)); } }
-    /// <summary>The full progress line, plus what the live speed counts while a scan runs.</summary>
-    public string ScanDetailToolTip => _throughputHint is null ? ScanDetail : $"{ScanDetail}\n\n{_throughputHint}";
+    public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); } }
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
     public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); } }
-    /// <summary>The scan history and comparison bar on the results page.</summary>
-    public bool ShowHistoryBar => HasSnapshot;
-    public bool IsComparing => _comparison is not null;
-    public bool CanCompare => HasSnapshot && !IsScanning && !_loadingComparison;
-    public bool CanCompareWithPrevious => CanCompare && _previousScan is not null;
-    public bool CanExplainChanges => CanAnalyze && _comparison is not null;
-    public string PreviousScanHint => _previousScan is { } previous
-        ? $"Compare with the scan from {previous.CapturedAt.LocalDateTime:g}" : "No earlier saved scan of this drive yet";
-    public string HistoryText { get => _historyText; private set { _historyText = value; Notify(); } }
-    public string ComparisonDetail { get => _comparisonDetail; private set { _comparisonDetail = value; Notify(); } }
-    public string ComparisonWarnings { get => _comparisonWarnings; private set { _comparisonWarnings = value; Notify(); } }
-    internal ScanComparison? Comparison => _comparison;
-    internal SavedScanInfo? SavedScan => _savedScan;
     public string Search
     {
         get => _search;
@@ -257,13 +209,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     public MainWindow() : this(new CopilotAnalysis().AnalyzeAsync) { }
 
-    internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
-        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null)
+    internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true)
     {
         _analyze = analyze;
-        _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
-        _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
-        Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
         InitializeComponent();
         DriveView = CollectionViewSource.GetDefaultView(Drives);
         DriveView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(VolumeInfo.FileSystem)));
@@ -275,24 +223,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
         };
         FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
-        _throughputTimer.Tick += (_, _) =>
-        {
-            _throughput.Update(_throughputClock.Elapsed);
-            ShowScanDetail();
-        };
         DataContext = this;
-        try
-        {
-            if (PerformanceSettings.Load(_performanceSettingsPath).MonitorPerformance)
-            {
-                Activity.Start();
-                Notify(nameof(MonitorPerformance));
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
-        {
-            Notice = $"The monitoring startup preference could not be read: {ex.Message}. Monitoring is off.";
-        }
         Map.FolderClicked += Navigate;
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
         Closing += (_, _) =>
@@ -300,8 +231,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _lifetime.Cancel();
             _scanCancellation?.Cancel();
             _analysisCancellation?.Cancel();
-            _comparisonCancellation?.Cancel();
-            Activity.Dispose();
         };
     }
 
@@ -311,13 +240,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
             nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
             nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
-        NotifyComparisonState();
-    }
-
-    private void NotifyComparisonState()
-    {
-        foreach (var name in new[] { nameof(ShowHistoryBar), nameof(IsComparing), nameof(CanCompare), nameof(CanCompareWithPrevious),
-            nameof(CanExplainChanges), nameof(PreviousScanHint) }) Notify(name);
     }
 
     private void ClearSnapshot()
@@ -335,7 +257,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         AnalysisText = Introduction;
         AnalysisCaption = "";
         AnalysisStatus = "No summary sent yet.";
-        ResetHistory();
         NotifyState();
     }
 
@@ -386,13 +307,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!CanScan || SelectedDrive is not { } selected) return;
         bool summarizeAfterScan = AutoSummarize, fast = FastMode;
         ScanSnapshot? completed = null;
-        string outcome = "Failed";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _scanCancellation = cts;
         // Claim the scan slot before awaiting anything, so repeated clicks cannot start parallel scans.
         IsScanning = true;
         ShowDrives = false;
-        Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
         try
         {
             if (IsAnalyzing)
@@ -410,24 +329,19 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var progress = new Progress<ScanProgress>(p =>
             {
                 if (!ReferenceEquals(_scanCancellation, cts) || !IsScanning || cts.IsCancellationRequested) return;
-                _throughput.Report(p, _throughputClock.Elapsed);
-                ShowScanProgress(p);
+                ScanStatus = $"{p.Phase}  /  {Count(p.Folders, "folder")}  /  {Count(p.Files, "file")}";
+                ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
             });
             var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
-            StartThroughput(fast);
             var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
-            // Counting is over, so the speed is removed while the results are prepared.
-            StopThroughput();
             var children = await Task.Run(() => snapshot.Folders.Where(f => f.Parent is not null)
                 .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray()), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             PresentSnapshot(snapshot, children);
             completed = snapshot;
-            outcome = "Completed";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            outcome = "Cancelled";
             ScanStatus = "Scan cancelled. No files changed.";
             ScanDetail = "Partial results were discarded. Start a new scan whenever you are ready.";
         }
@@ -441,60 +355,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         finally
         {
-            // Forget the progress first, so stopping keeps the completion, cancellation or failure text.
-            _scanProgress = null;
-            StopThroughput();
             _scanCancellation = null;
             IsScanning = false;
-            Activity.EndScan(outcome, completed?.Elapsed);
         }
         if (completed is not null && !cts.IsCancellationRequested)
-        {
-            // Saving to history runs alongside the automatic summary; neither waits for the other.
-            var remembering = RememberScanAsync(completed);
             await SummarizeCompletedScanAsync(completed, summarizeAfterScan);
-            await remembering;
-        }
     }
 
     private static string Count(long count, string singular, string? plural = null) => $"{count:N0} {(count == 1 ? singular : plural ?? singular + "s")}";
-
-    private void ShowScanProgress(ScanProgress progress)
-    {
-        _scanProgress = progress;
-        ScanStatus = $"{progress.Phase}  /  {Count(progress.Folders, "folder")}  /  {Count(progress.Files, "file")}";
-        ShowScanDetail();
-    }
-
-    /// <summary>Shows the latest progress details, with the live speed next to the elapsed time once it is measured.</summary>
-    private void ShowScanDetail()
-    {
-        if (_scanProgress is not { } p) return;
-        string speed = _throughput.FoldersPerSecond is null ? "" : $"  /  {_throughput.Text}";
-        ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed{speed}  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
-    }
-
-    /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
-    private void StartThroughput(bool fast)
-    {
-        _throughput.Reset();
-        _throughputHint = fast
-            ? "Speed: folder records read from the MFT per second, updated every second. Resolving folder paths afterwards shows no speed."
-            : "Speed: folders discovered per second, updated every second.";
-        Notify(nameof(ScanDetailToolTip));
-        _throughputClock.Restart();
-        _throughputTimer.Start();
-    }
-
-    /// <summary>Stops live speed updates and removes the speed from a progress line that is still shown.</summary>
-    private void StopThroughput()
-    {
-        _throughputTimer.Stop();
-        _throughput.Reset();
-        _throughputHint = null;
-        Notify(nameof(ScanDetailToolTip));
-        ShowScanDetail();
-    }
 
     internal async Task SummarizeCompletedScanAsync(ScanSnapshot snapshot, bool automaticallySummarize)
     {
@@ -514,211 +382,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void CancelScan_Click(object sender, RoutedEventArgs e)
     {
         _scanCancellation?.Cancel();
-        StopThroughput();
         ScanStatus = "Cancelling scan...";
     }
 
     internal void PresentSnapshot(ScanSnapshot snapshot, Dictionary<FolderEntry, FolderEntry[]> children)
     {
-        // History state and comparisons belong to the scan they were made for.
-        if (!ReferenceEquals(_snapshot, snapshot)) ResetHistory();
         _snapshot = snapshot;
         _children = children;
         Navigate(snapshot.Root);
         ScanStatus = $"Scan complete in {snapshot.Elapsed.TotalSeconds:0.0}s  /  {ByteSize.Format(snapshot.Root.RecursiveBytes)} found";
         ScanDetail = $"{snapshot.Method}  /  {Count(snapshot.Folders.Count, "folder")}  /  {Count(snapshot.Root.FileCount, "file")}  /  {Count(snapshot.ReparseSkipped, "reparse record")} skipped  /  {Count(snapshot.HardLinkAliasesSkipped, "hard-link alias", "hard-link aliases")} excluded  /  {Count(snapshot.ErrorCount, "error")}";
         if (snapshot.ErrorCount > 0) ScanNotice = "This scan is incomplete: some areas or metadata could not be read. Open Skipped areas for details, or scan again.";
-        UpdateHistoryText();
-    }
-
-    private void ResetHistory()
-    {
-        _comparisonRequest++;
-        _comparisonCancellation?.Cancel();
-        _cachedComparison = null;
-        _loadingComparison = false;
-        _savedScan = _previousScan = null;
-        _historyError = null;
-        SetComparison(null);
-    }
-
-    /// <summary>Saves a completed scan to history (unless saving is turned off), then looks up the previous scan of the same drive.</summary>
-    internal async Task RememberScanAsync(ScanSnapshot snapshot)
-    {
-        if (!ReferenceEquals(_snapshot, snapshot)) return;
-        HistoryText = "Saving this scan to history...";
-        try
-        {
-            var saved = await Task.Run(() => _history.Save(snapshot));
-            if (!ReferenceEquals(_snapshot, snapshot)) return;
-            _savedScan = saved;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            if (!ReferenceEquals(_snapshot, snapshot)) return;
-            _historyError = $"This scan could not be saved to history: {ex.Message}";
-        }
-        await RefreshHistoryAsync();
-    }
-
-    /// <summary>Re-reads history: finds the previous scan of this drive and stops a comparison whose saved scan was deleted.</summary>
-    internal async Task RefreshHistoryAsync()
-    {
-        if (_snapshot is not { } snapshot) return;
-        IReadOnlyList<SavedScanInfo> scans;
-        try { scans = await Task.Run(() => _history.List()); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            if (!ReferenceEquals(_snapshot, snapshot)) return;
-            _historyError = $"Scan history could not be read: {ex.Message}";
-            UpdateHistoryText();
-            return;
-        }
-        if (!ReferenceEquals(_snapshot, snapshot)) return;
-        if (_savedScan is { } own && !scans.Any(s => s.Id == own.Id)) _savedScan = null;
-        // Scans are listed newest first, so this is the latest earlier scan of the same drive.
-        _previousScan = scans.FirstOrDefault(s => s.Id != _savedScan?.Id && ScanHistoryStore.SameScope(s.Scope, snapshot.Scope)
-            && s.CapturedAt < snapshot.CapturedAt);
-        if (_comparison is { } comparison && !scans.Any(s => s.Id == comparison.Baseline.Id)) SetComparison(null);
-        if (_cachedComparison is { } cached && !scans.Any(s => s.Id == cached.Baseline.Id)) _cachedComparison = null;
-        UpdateHistoryText();
-        NotifyComparisonState();
-    }
-
-    /// <summary>Compares the open results with a saved scan of the same drive, or stops comparing when <paramref name="baseline"/> is null.</summary>
-    internal async Task CompareAsync(SavedScanInfo? baseline)
-    {
-        int request = ++_comparisonRequest;
-        _comparisonCancellation?.Cancel();
-        if (baseline is null || _snapshot is not { } snapshot)
-        {
-            _loadingComparison = false;
-            SetComparison(null);
-            return;
-        }
-        if (_cachedComparison is { } cached && ReferenceEquals(cached.Current, snapshot) && cached.Baseline.Id == baseline.Id)
-        {
-            _loadingComparison = false;
-            _historyError = null;
-            SetComparison(cached);
-            return;
-        }
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        _comparisonCancellation = cancellation;
-        _loadingComparison = true;
-        _historyError = null;
-        HistoryText = $"Opening the scan from {baseline.CapturedAt.LocalDateTime:g}...";
-        NotifyComparisonState();
-        try
-        {
-            var comparison = await Task.Run(() => ScanComparison.Create(snapshot, _history.Load(baseline, cancellation.Token),
-                cancellationToken: cancellation.Token), cancellation.Token);
-            if (request != _comparisonRequest || !ReferenceEquals(_snapshot, snapshot)) return;
-            _loadingComparison = false;
-            _cachedComparison = comparison;
-            SetComparison(comparison);
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
-        {
-            if (request != _comparisonRequest || !ReferenceEquals(_snapshot, snapshot)) return;
-            _loadingComparison = false;
-            _historyError = $"The scan from {baseline.CapturedAt.LocalDateTime:g} could not be opened: {ex.Message}";
-            SetComparison(null);
-        }
-        finally
-        {
-            if (ReferenceEquals(_comparisonCancellation, cancellation)) _comparisonCancellation = null;
-        }
-    }
-
-    private void SetComparison(ScanComparison? comparison)
-    {
-        _comparison = comparison;
-        bool comparing = comparison is not null;
-        BeforeColumn.Visibility = ChangeColumn.Visibility = comparing ? Visibility.Visible : Visibility.Collapsed;
-        // Direct sizes make room for the change columns; the current folder's direct change is summarized above the table.
-        DirectColumn.Visibility = comparing ? Visibility.Collapsed : Visibility.Visible;
-        ComparisonWarnings = comparison is null ? "" : string.Join("\n", comparison.Warnings);
-        RefreshRows();
-        UpdateHistoryText();
-        NotifyComparisonState();
-    }
-
-    private void UpdateHistoryText()
-    {
-        if (_snapshot is not { } snapshot)
-        {
-            HistoryText = ComparisonDetail = "";
-            return;
-        }
-        if (_comparison is { } comparison)
-        {
-            var baseline = comparison.Baseline;
-            string files = comparison.FileCountChange == 0 ? "same number of files"
-                : $"{SizeChange.FormatCount(comparison.FileCountChange)} {(Math.Abs(comparison.FileCountChange) == 1 ? "file" : "files")}";
-            HistoryText = $"Compared with the scan from {baseline.CapturedAt.LocalDateTime:g}: "
-                + $"{ByteSize.Format(baseline.MeasuredBytes)} → {ByteSize.Format(snapshot.Root.RecursiveBytes)} found ({SizeChange.Format(comparison.MeasuredChange)}), "
-                + $"{files}, used space {SizeChange.Format(comparison.UsedChange)}.";
-            ComparisonDetail = string.Join("\n", new[] { FolderChangeText(comparison), comparison.RecordingNote }.Where(text => !string.IsNullOrEmpty(text)));
-            return;
-        }
-        ComparisonDetail = "";
-        if (_loadingComparison) return;
-        if (_historyError is { } error)
-        {
-            HistoryText = error;
-            return;
-        }
-        var parts = new List<string>();
-        if (_previousScan is { } previous)
-            parts.Add($"Previous scan of this drive: {previous.CapturedAt.LocalDateTime:g}, {ByteSize.Format(previous.MeasuredBytes)} found. Compare to see which folders changed.");
-        if (_savedScan is null && !_history.SaveEnabled)
-            parts.Add("Saving scans to history is off, so this scan was not saved. You can turn it on in Scan history.");
-        else if (_previousScan is null)
-            parts.Add(_savedScan is not null ? "This scan is saved to history. Scan this drive again later to see what changed." : "No earlier scan of this drive is saved yet.");
-        HistoryText = string.Join(" ", parts);
-    }
-
-    /// <summary>The change of the folder shown in the map and table, plus files directly inside it.</summary>
-    private string FolderChangeText(ScanComparison comparison)
-    {
-        if (_currentFolder is not { } folder) return "";
-        string text;
-        if (folder.Parent is null) text = "Each row shows how that folder changed; folders no longer found are listed last.";
-        else
-        {
-            var change = comparison.ChangeOf(folder);
-            text = change.Kind switch
-            {
-                FolderChangeKind.Added => $"{folder.Name} is new since the saved scan: {change.ChangeText()}.",
-                FolderChangeKind.NotRecordedBefore when change.IsUnknown =>
-                    $"{folder.Name} is not in the saved scan, which could not fully read the folder holding it, so its earlier size is unknown; it now holds {change.AfterText()}.",
-                FolderChangeKind.NotRecordedBefore => $"{folder.Name} was too small to be recorded in the saved scan ({change.BeforeText()}); it now holds {change.AfterText()}.",
-                _ => $"{folder.Name}: {change.BeforeText()} → {change.AfterText()} ({change.ChangeText()})."
-            };
-            if (change.Incomplete) text += " Partly unreadable in one of the scans, so this change may come from unreadable areas.";
-        }
-        if (comparison.DirectChange(folder) is { } direct and not 0) text += $" Files directly inside: {SizeChange.Format(direct)}.";
-        return text;
-    }
-
-    private async void CompareWithPrevious_Click(object sender, RoutedEventArgs e)
-    {
-        if (CanCompareWithPrevious) await CompareAsync(_previousScan);
-    }
-
-    private async void StopComparing_Click(object sender, RoutedEventArgs e) => await CompareAsync(null);
-
-    private async void History_Click(object sender, RoutedEventArgs e)
-    {
-        if (IsScanning) return;
-        // From the results page, the history window can also pick a saved scan to compare with.
-        var current = ShowDrives ? null : _snapshot;
-        var dialog = new HistoryWindow(_history, current, current is null ? null : _savedScan?.Id) { Owner = this };
-        bool compare = dialog.ShowDialog() == true && dialog.SelectedScan is not null;
-        await RefreshHistoryAsync();
-        if (compare && current is not null && ReferenceEquals(_snapshot, current)) await CompareAsync(dialog.SelectedScan);
     }
 
     internal void Navigate(FolderEntry folder)
@@ -727,7 +401,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _search = "";
         Notify(nameof(Search));
         RefreshRows();
-        if (_comparison is not null) UpdateHistoryText();
         var children = _children.GetValueOrDefault(folder) ?? [];
         var tiles = children.Take(119).Select((child, i) => new MapTile(child.Name, child.RecursiveBytes, ColorFor(i), child)
             { Children = NestedTiles(child, i) }).ToList();
@@ -797,17 +470,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_currentFolder is null) { Rows = []; Notify(nameof(Rows)); return; }
         var children = _children.GetValueOrDefault(_currentFolder) ?? [];
-        var comparison = _comparison;
         var rows = new List<FolderRow>();
         for (int i = 0; i < children.Length; i++)
             if (children[i].Name.Contains(Search, StringComparison.OrdinalIgnoreCase))
-                rows.Add(new(children[i], ColorFor(i)) { Change = comparison?.ChangeOf(children[i]) });
-        // Folders the saved scan recorded here but this scan did not find; they are listed, not navigable.
-        foreach (var missing in comparison?.MissingChildren(_currentFolder) ?? [])
-        {
-            var gone = new FolderEntry(missing.Path, _currentFolder);
-            if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = missing });
-        }
+                rows.Add(new(children[i], ColorFor(i)));
         Rows = rows;
         Notify(nameof(Rows));
         // Direct-file bytes are intentionally not fabricated as a navigable folder row.
@@ -815,10 +481,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void Root_Click(object sender, RoutedEventArgs e) { if (_snapshot is { } scan) Navigate(scan.Root); }
     private void Up_Click(object sender, RoutedEventArgs e) { if (_currentFolder?.Parent is { } parent) Navigate(parent); }
-    private void OpenFolder_Click(object sender, RoutedEventArgs e) { if (FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) Navigate(row.Folder); }
+    private void OpenFolder_Click(object sender, RoutedEventArgs e) { if (FolderGrid.SelectedItem is FolderRow row) Navigate(row.Folder); }
     private void FolderGrid_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject source && FindRow(source) && FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) Navigate(row.Folder);
+        if (e.OriginalSource is DependencyObject source && FindRow(source) && FolderGrid.SelectedItem is FolderRow row) Navigate(row.Folder);
     }
     internal static bool FindRow(DependencyObject source)
     {
@@ -832,7 +498,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
     private void FolderGrid_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && FolderGrid.SelectedItem is FolderRow { IsMissing: false } row) { Navigate(row.Folder); e.Handled = true; }
+        if (e.Key == Key.Enter && FolderGrid.SelectedItem is FolderRow row) { Navigate(row.Folder); e.Handled = true; }
         else if (e.Key == Key.Back && _currentFolder?.Parent is { } parent) { Navigate(parent); e.Handled = true; }
     }
 
@@ -850,25 +516,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved));
     }
 
-    private async void ExplainChanges_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanExplainChanges || _comparison is not { } comparison) return;
-        var dialog = new ConsentWindow(comparison) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved) return;
-        await ExplainChangesAsync(comparison, approved);
-    }
-
-    /// <summary>Sends an approved comparison message, unless the comparison changed while it was being reviewed.</summary>
-    internal Task ExplainChangesAsync(ScanComparison comparison, AnalysisPayload approved)
-    {
-        if (!CanAnalyze || !ReferenceEquals(_comparison, comparison))
-        {
-            if (!IsAnalyzing) AnalysisStatus = "The comparison changed while the preview was open. Nothing was sent; review again.";
-            return Task.CompletedTask;
-        }
-        return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved), comparison: comparison);
-    }
-
     private async void FollowUp_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.DataContext is string question) await AskFollowUpAsync(question);
@@ -883,14 +530,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
-    /// <param name="comparison">Set when explaining a comparison with a saved scan rather than summarizing the scan.</param>
-    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null, ScanComparison? comparison = null)
+    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null)
     {
         if (_analysisCancellation is not null) return Task.CompletedTask;
-        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison);
+        return _analysisTask = RunAnalysisCoreAsync(prepare, question);
     }
 
-    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question, ScanComparison? comparison)
+    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         cts.CancelAfter(TimeSpan.FromMinutes(3));
@@ -900,8 +546,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         FollowUps.Clear();
         // A follow-up keeps the conversation above it; a new summary starts a fresh conversation.
         string prefix = question is null ? "" : $"{_conversation}\n\n---\n\n**You asked:** {question}\n\n";
-        string subject = comparison is null ? "Summary" : "Explanation";
-        AnalysisStatus = question is not null ? "Asking Copilot..." : comparison is null ? "Preparing the folder summary..." : "Preparing the comparison...";
+        AnalysisStatus = question is not null ? "Asking Copilot..." : "Preparing the folder summary...";
         _pendingAnalysis = null;
         bool sent = false, answered = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -923,10 +568,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 return;
             }
             AnalysisText = prefix;
-            if (question is null) AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
-            AnalysisStatus = question is not null ? "Asking Copilot..."
-                : comparison is null ? approved.Activity
-                : $"Explaining {approved.FolderCount} folder changes with Copilot...";
+            if (question is null) AnalysisCaption = approved.Title;
+            AnalysisStatus = question is not null ? "Asking Copilot..." : approved.Activity;
             timer.Start();
             var progress = new Progress<string>(text =>
             {
@@ -936,22 +579,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var (body, questions) = CopilotResponse.SplitFollowUps(await _analyze(approved, progress, cts.Token));
             timer.Stop();
             _conversation = prefix + body;
-            if (question is null)
-            {
-                _conversationPayload = approved;
-                _conversationIsComparison = comparison is not null;
-            }
+            if (question is null) _conversationPayload = approved;
             AnalysisText = _conversation;
             foreach (var suggestion in questions) FollowUps.Add(suggestion);
             answered = true;
             AnalysisStatus = question is not null
-                ? $"Answered from the same {(_conversationIsComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
-                : comparison is null ? $"{approved.Basis} AI-generated; verify before cleaning."
-                : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
+                ? "Answered from the same folder summary. AI-generated; verify before cleaning."
+                : $"{approved.Basis} AI-generated; verify before cleaning.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !sent)
         {
-            AnalysisStatus = question is null ? $"{subject} cancelled. Nothing was sent." : "Question cancelled. Nothing was sent.";
+            AnalysisStatus = question is null ? "Summary cancelled. Nothing was sent." : "Question cancelled. Nothing was sent.";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -968,7 +606,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
             AnalysisText = question is null
-                ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "Explain changes with Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
+                ? $"## Summary unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **Review & summarize** to preview a fresh message and retry. Disk browsing is still available."
                 : $"{prefix}**Copilot could not answer.** {ex.Message}";
         }
         finally
@@ -1005,8 +643,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
-        "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
+        "DiskVibe keeps scan results in memory. Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
 
     private void Permissions_Click(object sender, RoutedEventArgs e)
     {
@@ -1065,11 +702,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
-
-    private void ActivityReport_Click(object sender, RoutedEventArgs e)
-    {
-        if (Activity.LastReport is { } report) DiskActivityPanel.ShowReport(this, report);
-    }
 
     /// <summary>Opens a drive like File Explorer: shows its latest results, or scans it right away.</summary>
     internal void OpenDrive(VolumeInfo drive)
@@ -1217,24 +849,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 public sealed record FolderRow(FolderEntry Folder, Brush Color)
 {
-    /// <summary>How the folder changed since the saved scan being compared with; null when not comparing.</summary>
-    public FolderChange? Change { get; init; }
-    /// <summary>A folder from the saved scan that this scan did not find: removed, or not found because its folder could not be fully read.</summary>
-    public bool IsMissing => Change?.Kind is FolderChangeKind.Removed or FolderChangeKind.NotFound;
-    public string Name => Folder.Name + Change?.Kind switch
-    {
-        FolderChangeKind.Removed => " (removed)",
-        FolderChangeKind.NotFound => " (not found)",
-        _ => ""
-    } + (Folder.Incomplete || Change?.Incomplete == true ? " (partial)" : "");
+    public string Name => Folder.Name + (Folder.Incomplete ? " (partial)" : "");
     public string Path => Folder.Path;
     public long RecursiveBytes => Folder.RecursiveBytes;
     public long DirectBytes => Folder.DirectBytes;
     public long FileCount => Folder.FileCount;
-    public string RecursiveLabel => IsMissing ? "—" : ByteSize.Format(RecursiveBytes);
+    public string RecursiveLabel => ByteSize.Format(RecursiveBytes);
     public string DirectLabel => ByteSize.Format(DirectBytes);
-    public string BeforeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? "—" : Change.BeforeText();
-    public long BeforeBytes => Change is null ? 0 : Change.Before ?? Change.BeforeBound ?? 0;
-    public string ChangeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? Change.ChangeText() + " (new)" : Change.ChangeText();
-    public long ChangeBytes => Change?.Delta ?? 0;
 }

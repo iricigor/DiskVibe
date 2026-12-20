@@ -40,7 +40,6 @@ public sealed class DiskScanner
         void RecordError(FolderEntry folder, string path, Exception ex)
         {
             folder.Incomplete = true;
-            folder.ListingIncomplete = true;
             if (Interlocked.Increment(ref errors) <= 200)
                 issues.Enqueue(new(path, ex.Message));
         }

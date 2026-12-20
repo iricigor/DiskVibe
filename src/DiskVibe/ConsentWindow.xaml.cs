@@ -24,18 +24,6 @@ public partial class ConsentWindow : Window
         offerRoot: type.Kind == AnalysisKind.LargestFolders)
     { }
 
-    /// <summary>Previews the message that asks Copilot to explain a comparison with a saved scan.</summary>
-    public ConsentWindow(ScanComparison comparison) : this(
-        $"Drive: {comparison.Current.Volume.Root}  |  Scope: {comparison.Current.Scope}\n" +
-        $"Saved scan: {comparison.Baseline.CapturedAt.LocalDateTime:g}  |  {comparison.Baseline.Method}\n" +
-        $"This scan: {comparison.Current.CapturedAt.LocalDateTime:g}  |  {comparison.Current.Method}",
-        "Analysis: Changes since the saved scan",
-        $"Up to {ScanComparison.DefaultLargestChanges} folders with the largest size changes between the two scans, both scans' totals, and any warnings about comparing them. " +
-        NotSent,
-        // A comparison reports the root's change in its totals, so there is no root entry to include.
-        (mask, _) => ComparisonPayloadBuilder.Build(comparison, mask), offerRoot: false)
-    { }
-
     private ConsentWindow(string scope, string analysis, string contents, Func<bool, bool, AnalysisPayload> build, bool offerRoot)
     {
         _build = build;

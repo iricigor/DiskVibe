@@ -37,7 +37,7 @@
                 </Border>
                 <Border x:Name="RestartNotice" Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="16">
-                    <TextBlock Text="Restarting closes DiskVibe and discards current in-memory results. Saved scan history is kept. Windows will ask for administrator approval."
+                    <TextBlock Text="Restarting closes DiskVibe and discards current in-memory results. Windows will ask for administrator approval."
                                Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" LineHeight="19"/>
                 </Border>
             </StackPanel>

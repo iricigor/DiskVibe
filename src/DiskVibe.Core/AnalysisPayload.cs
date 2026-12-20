@@ -10,7 +10,7 @@ namespace DiskVibe.Core;
 public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int FolderCount, bool Masked)
 {
     /// <summary>
-    /// The analysis type the message was built for, or null for other messages, such as a scan comparison.
+    /// The analysis type the message was built for, or null for messages that are not an analysis type.
     /// Follow-ups keep the type of the analysis they continue.
     /// </summary>
     public AnalysisKind? Kind { get; init; }
@@ -43,7 +43,7 @@ public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int Fol
 
 public static partial class AnalysisPayloadBuilder
 {
-    internal const string Safety = """
+    private const string Safety = """
         Never provide shell commands, scripts or links. Never suggest deleting Windows, WinSxS, Program Files,
         installer stores or unknown system files. For caches, containers, VMs and installers, point to the owning
         application's cleanup settings, Windows Storage Sense, or the Recycle Bin for user-owned files.
@@ -144,7 +144,7 @@ public static partial class AnalysisPayloadBuilder
     public static AnalysisPayload FollowUp(AnalysisPayload basis, string earlierAnswer, string question)
     {
         string recent = earlierAnswer.Length > 6000 ? earlierAnswer[^6000..] : earlierAnswer;
-        // Messages that are not an analysis type, such as a scan comparison, describe themselves in their JSON.
+        // Messages that are not an analysis type describe themselves in their JSON.
         string analysis = basis.Type is { } type ? $" The snapshot comes from a \"{type.Name}\" analysis: {type.Examines}" : "";
         string prompt = $"""
             You are a read-only Windows storage advisor continuing a conversation. You have no tools and must never execute actions.
@@ -175,6 +175,25 @@ public static partial class AnalysisPayloadBuilder
 
     [GeneratedRegex(@"(\\Users\\)[^\\]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     internal static partial Regex ProfileName();
+}
+
+internal static class ProfileMask
+{
+    /// <summary>Replaces profile names beneath \Users\ with aliases that are consistent within one message and distinct between profiles.</summary>
+    public static Func<string, string> Create(bool enabled)
+    {
+        if (!enabled) return path => path;
+        var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        return path => AnalysisPayloadBuilder.ProfileName().Replace(path, match =>
+        {
+            if (!aliases.TryGetValue(match.Value, out var alias))
+            {
+                alias = match.Groups[1].Value + $"<user-{aliases.Count + 1}>";
+                aliases.Add(match.Value, alias);
+            }
+            return alias;
+        });
+    }
 }
 
 public static partial class CopilotResponse
