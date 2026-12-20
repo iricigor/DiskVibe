@@ -359,16 +359,6 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- Windows' User Account Control shield, drawn as vectors so it stays crisp at any size. -->
-        <Canvas x:Key="UacShield" x:Shared="False" Width="16" Height="16">
-            <Canvas.Clip>
-                <PathGeometry Figures="M 8,0.5 L 14.5,2.8 L 14.5,7.5 C 14.5,11.5 11.6,14.4 8,15.5 C 4.4,14.4 1.5,11.5 1.5,7.5 L 1.5,2.8 Z"/>
-            </Canvas.Clip>
-            <Rectangle Width="8" Height="8" Fill="#2B6FD6"/>
-            <Rectangle Canvas.Left="8" Width="8" Height="8" Fill="#F4C430"/>
-            <Rectangle Canvas.Top="8" Width="8" Height="8" Fill="#F4C430"/>
-            <Rectangle Canvas.Left="8" Canvas.Top="8" Width="8" Height="8" Fill="#2B6FD6"/>
-        </Canvas>
         <Style x:Key="ScrollPageButton" TargetType="RepeatButton">
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="IsTabStop" Value="False"/>

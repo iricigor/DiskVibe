@@ -60,7 +60,7 @@ public sealed class HistoryTests : IDisposable
         Directory.CreateDirectory(Path.Combine(data, "Empty"));
         await File.WriteAllBytesAsync(Path.Combine(data, "Photos", "2026", "secret-file-name.jpg"), new byte[300]);
         await File.WriteAllBytesAsync(Path.Combine(data, "top-level-file.bin"), new byte[7]);
-        var snapshot = await new DiskScanner().ScanAsync(Drive with { Root = Path.GetPathRoot(data)! }, data, false, null, CancellationToken.None);
+        var snapshot = await new DiskScanner().ScanAsync(Drive with { Root = Path.GetPathRoot(data)! }, data, null, CancellationToken.None);
 
         var saved = new ScanHistoryStore(HistoryFolder).Save(snapshot)!;
         string file = Path.Combine(HistoryFolder, saved.Id + ".json.gz");

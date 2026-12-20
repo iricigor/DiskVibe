@@ -34,7 +34,7 @@ public sealed class ScannerTests : IDisposable
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var snapshot = await new DiskScanner().ScanAsync(Volume, _root, false, null, timeout.Token);
+            var snapshot = await new DiskScanner().ScanAsync(Volume, _root, null, timeout.Token);
             Assert.Equal(41, snapshot.Root.RecursiveBytes);
             Assert.Equal(7, snapshot.Root.DirectBytes);
             Assert.Equal(3, snapshot.Root.FileCount);
@@ -55,7 +55,7 @@ public sealed class ScannerTests : IDisposable
     {
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DiskScanner().ScanAsync(Volume, _root, false, null, cts.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new DiskScanner().ScanAsync(Volume, _root, null, cts.Token));
     }
 
     [Fact]
@@ -65,14 +65,14 @@ public sealed class ScannerTests : IDisposable
         using var cts = new CancellationTokenSource();
         var progress = new InlineProgress<ScanProgress>(_ => cts.Cancel());
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new DiskScanner().ScanAsync(Volume, _root, false, progress, cts.Token));
+            new DiskScanner().ScanAsync(Volume, _root, progress, cts.Token));
     }
 
     [Fact]
     public async Task MissingRootProducesAnActionableErrorInsteadOfEmptySuccess()
     {
         await Assert.ThrowsAsync<FileNotFoundException>(() =>
-            new DiskScanner().ScanAsync(Volume, Path.Combine(_root, "missing"), false, null, CancellationToken.None));
+            new DiskScanner().ScanAsync(Volume, Path.Combine(_root, "missing"), null, CancellationToken.None));
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class ScannerTests : IDisposable
         locked.SetAccessControl(restricted);
         try
         {
-            var snapshot = await new DiskScanner().ScanAsync(Volume, _root, false, null, CancellationToken.None);
+            var snapshot = await new DiskScanner().ScanAsync(Volume, _root, null, CancellationToken.None);
             Assert.Equal(1, snapshot.ErrorCount);
             Assert.True(snapshot.Root.Incomplete);
             Assert.Equal(7, snapshot.Root.RecursiveBytes);

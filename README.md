@@ -67,32 +67,28 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    scans (see [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
-3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
-   **Restart as administrator**. It explains the trade-off and asks before restarting through Windows'
-   administrator prompt in a dialog matching the app's light/dark theme. **Keep Standard mode** is the default;
-   a restart discards current in-memory results (saved scan history is kept).
-4. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is used for whole local NTFS drives
-   when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
-5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
+3. A scan option in the bar below the cards controls whether Copilot summarizes each completed scan.
+   Every drive is scanned by Standard enumeration with your normal permissions; DiskVibe never asks for
+   administrator access.
+4. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
    results, they open instead; use **Scan again** on the results page to rescan. Arrow keys only move the
    selection. Starting a scan cancels a still-running Copilot summary of the previous scan.
    The results page shows progress with discovered folders, files, logical bytes and skips. Next to the elapsed
    time, the current speed (for example `130k folders/second`) is updated every second and rounded to two
-   significant digits. Standard mode counts folders as it discovers them; Fast NTFS MFT counts folder records as
-   it reads them, and shows no speed while it then resolves folder paths. Hovering over the progress details shows
+   significant digits. It counts folders as they are discovered; hovering over the progress details shows
    what the speed counts.
    **Cancel scan** discards partial results without changing any files. Use the **This PC** breadcrumb to
    return to the drives.
-6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
+5. The two-level space map shows each folder as a labelled frame containing its largest subfolders
    (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
    frame's header to open that folder. Double-click a row in the compact folder table to drill down. The table
    supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
    current folder, independently of the table's name filter.
-7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
+6. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
    appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
    total space.
-8. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
+7. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
    (by default **Largest folders**: the top 100 folders and their sizes).
    Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
@@ -109,7 +105,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    space. Long status text is kept to one line; hover it for the full message.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
-9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
+8. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
    or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
    with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
    hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
@@ -127,7 +123,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
    extensions), **Old files** (modification and access times) and **Duplicate files** (sizes and content
    hashes, which would require reading file contents).
-10. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
+9. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
     names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
     **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column steps
     aside meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
@@ -171,55 +167,24 @@ unidentified, network and optical drives show an explanation instead of unrelate
 When the scan completes, is cancelled or fails, DiskVibe keeps an **activity report** for it in memory
 (it is not saved to scan history): drive,
 scan method, outcome, duration, the average and peak of each metric for every disk, and DiskVibe's I/O during the
-scan. **View report** and **Copy report** show it as plain text, for example to compare scan methods. Monitoring
+scan. **View report** and **Copy report** show it as plain text, for example to compare scans. Monitoring
 adds one small counter query per second on a background thread and keeps one minute of history per disk. Nothing
 is uploaded and no AI is involved.
 
 ### Scan methods and accounting
 
-- **Standard enumeration:** two background directory workers.
-- **Fast NTFS MFT:** opens a local NTFS volume read-only, obtains its geometry with
-  `FSCTL_GET_NTFS_VOLUME_DATA`, bootstraps the `$MFT` unnamed data stream, then reads raw
-  records in 4 MiB batches instead of traversing directories. Each batch is parsed on all CPU
-  cores while the next one is read, into compact per-record arrays rather than objects per file;
-  batches merge in record order, so totals and issue lists are deterministic. It does not depend on, create,
-  or modify a USN journal. Fragmented extents, signed mapping-pair offsets, resident or
-  nonresident attribute lists, and resolvable `$MFT` extension records are supported.
-- Fast mode requires administrator access and a whole, drive-letter-mounted NTFS volume.
-  Raw metadata access can reveal protected folder names and file sizes that ordinary
-  directory permissions would hide. The UI explains this before an elevated restart.
-  ReFS, FAT/exFAT, UNC/network shares, and folder-only scans use Standard enumeration.
-- MFT failures are reported explicitly. There is **no silent fallback** to directory enumeration.
-  Choose Standard mode to retry with ordinary permissions. Unsupported segmented bootstrap
-  attribute lists, unmappable extensions, invalid geometry and inaccessible volumes fail closed.
-- Raw reads avoid per-directory and per-file metadata system calls, but completion time
-  still depends on MFT size, fragmentation and storage speed; no fixed time is promised.
+- **Standard enumeration:** two background directory workers, using your normal access permissions.
+  DiskVibe does not read raw volume metadata, request administrator access or restart itself elevated.
 - Recursive size includes descendants. Direct size includes only files immediately inside a folder.
   The map partitions immediate children plus direct-file bytes, so nested folders are not added twice.
   At most 119 individual folder tiles are drawn; remaining folders are aggregated into an
   **Other folders** tile and remain individually accessible in the table.
 - File lengths are **logical**, not physical allocations. Sparse/compressed files, hard links,
   filesystem metadata, protected areas and changing files explain differences from volume usage.
-  Standard mode may count hard-linked files at each pathname. Fast mode counts each current
-  file ID once, at its lexicographically first reachable long path (case-insensitive comparison);
-  DOS short-name aliases are ignored. Other long-name aliases are counted separately as
-  excluded hard-link aliases, including those beneath skipped subtrees.
-  Fast mode measures the unnamed `$DATA` stream only: alternate streams and NTFS internal
-  records 0-15 (except root record 5) and their directory descendants are excluded.
-  Extension records contribute data sizes and file names (moved there when a base record fills up,
-  e.g. by many hard links) only to their exact current base identity, including
-  its NTFS sequence number. Scans are not point-in-time snapshots.
+  Hard-linked files may be counted at each pathname. Scans are not point-in-time snapshots.
 - All filesystem reparse entries (including symbolic links, junctions and cloud placeholders)
   are skipped. They are not traversed or intentionally hydrated. Counts are shown separately
   from access errors; up to 200 error details are retained.
-- Raw MFT records can physically contain small resident-file bytes. These are never
-  interpreted as content, retained in the scan results, or shared with Copilot; record buffers
-  are transient. No user file is opened for reading or sizing by fast mode.
-- Sector update-sequence fixups and attribute bounds are validated before use. Torn/malformed
-  records, stale or missing parents, cycles, conflicting/missing file sizes and overlong/deep
-  paths produce incomplete accounting and visible issues rather than fabricated totals.
-  The root is marked incomplete when any record fails. A damaged root or bootstrap aborts the scan.
-  Directory chains are bounded to 1024 levels and paths to 32,760 characters.
 - Full results live in memory; [scan history](#scan-history) keeps only a bounded summary of each completed
   scan. There is no background scanning, telemetry from DiskVibe, cleanup or deletion of your files, shell
   execution, backup management or synchronization.
@@ -253,10 +218,6 @@ expected, not a fault: DiskVibe reads only directory listings, never file conten
   trace, such as Resource Monitor's Disk tab.
 - **Virtual disks load their host.** Scanning a ReFS VHDX stored on the hard disk kept both the virtual disk and the
   hard disk 100% busy, with 42 ms average response, until the scan was cancelled after 680 s.
-- **Fast NTFS MFT scan** reads the MFT in large sequential 4 MiB reads and lists no folders, so it is expected to keep
-  the disk busy for a shorter time at high throughput without last-access updates. It needs administrator access and
-  was not measured here. To compare on your PC, turn on monitoring, scan once with each method, and compare the
-  copied activity reports.
 
 Scanner behavior is unchanged. Options that this evidence supports evaluating, with measurements, before any
 change: background (low) I/O priority for scan reads so other apps' requests go first on a busy disk, a single
@@ -273,8 +234,8 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   too small to record.
 - At most the 20,000 largest folders of a scan are kept (about 0.5 MiB for 20,000 Windows folders). A parent is
   never smaller than its children, so this set includes every ancestor and stays a navigable tree. No file names,
-  file contents, error paths or Copilot answers are stored, and history is never uploaded. Fast NTFS MFT scans
-  can include the names of protected folders.
+  file contents, error paths or Copilot answers are stored, and history is never uploaded. Scans saved by earlier
+  versions with Fast NTFS MFT mode can include the names of protected folders.
 - The 25 newest scans of each drive are kept; older ones are deleted automatically. **Scan history** (on This PC
   and on the results page) lists every saved scan and its size on disk, deletes selected scans or all of them, and
   has a **Save completed scans to history** switch. The switch is remembered in `settings.json` in the same folder,
@@ -287,7 +248,8 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   guess what is beneath it: folders there show an *unknown* earlier size, or are listed as *not found* rather than
   removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked
   or sent to Copilot.
-- Sizes are compared under each scan's own accounting rules. A Standard scan compared with a Fast NTFS MFT scan,
+- Sizes are compared under each scan's own accounting rules. A comparison with a Fast NTFS MFT scan saved by an
+  earlier version,
   a different disk behind the same drive letter, or an incomplete scan is flagged in the comparison bar and in the
   Copilot message rather than presented as plain growth.
 
@@ -390,16 +352,7 @@ of that state.
 dotnet test .\tests\DiskVibe.Tests\DiskVibe.Tests.csproj
 ```
 
-Tests run on Windows. Raw-volume fixtures exercise the production MFT reader and parser:
-fragmented bootstrap/extension records, resident and large nonresident data, alternate streams,
-hard links and DOS aliases (including names stored in extension records, which follow base-record
-names even when the extension comes first), reparse descendants,
-metadata exclusions, stale parent/extension
-identities, cycles, orphaned records, torn sector fixups, inconsistent sizes and cancellation.
-Issue order and the 200-issue cap stay deterministic across parallel-parsed batches.
-The non-elevated native-volume error path is checked when running without administrator access.
-Fixtures verify bulk reads rather than one volume read per file.
-Other tests exercise recursive/direct accounting, real junction loops,
+Tests run on Windows. Scanner tests exercise recursive/direct accounting, real junction loops,
 empty folders, cancellation, bounded top-100 summaries, profile redaction, directory-boundary
 overlaps, analysis-type payloads (distribution partitions, cleanup-location matching outside protected areas,
 selected-folder bounds, unavailable types), automatic summaries following the selected type,
@@ -418,8 +371,8 @@ average and peak scan reports without turning unreported values into zero, expla
 bound the monitor's history, and cover the start-page toggle, error notice, graph drawing and narrow layout.
 They do not send scan data to an AI service or require a Copilot account.
 
-An elevated, live-volume performance/compatibility run must be done on a Windows machine with
-administrator access; synthetic fixtures cannot establish real-drive scan times or concurrent-change behavior.
+A live-volume performance/compatibility run must be done on a real Windows machine;
+synthetic fixtures cannot establish real-drive scan times or concurrent-change behavior.
 
 Projects:
 

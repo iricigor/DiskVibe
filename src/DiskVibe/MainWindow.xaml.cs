@@ -5,7 +5,6 @@ using System.IO;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Security.Principal;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -32,10 +31,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string? _throughputHint;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
-    private bool _preferFastMode = true;
     private bool _autoSummarize = true;
     private bool _showDrives = true;
-    private readonly bool _isElevated = IsAdministrator();
     private string _search = "", _scanStatus = "Ready when you are.", _scanDetail = "Choose a drive and start a local, read-only scan.";
     private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
     private string _conversation = "";
@@ -181,23 +178,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         : "Preview the exact payload and adjust privacy settings before sending";
     /// <summary>The analysis type, and folder, of the answer shown in the Copilot pane.</summary>
     public string AnalysisCaption { get => _analysisCaption; private set { _analysisCaption = value; Notify(); } }
-    /// <summary>The user's preference. Fast scanning applies only when elevated and the drive is a whole local NTFS volume.</summary>
-    public bool PreferFastMode
-    {
-        get => _preferFastMode && _isElevated;
-        set { _preferFastMode = value; Notify(); Notify(nameof(FastMode)); Notify(nameof(FastModeReadiness)); }
-    }
-    public bool FastMode
-    {
-        get => _preferFastMode && CanUseFastMode;
-        set { _preferFastMode = value; Notify(); Notify(nameof(PreferFastMode)); Notify(nameof(FastModeReadiness)); }
-    }
-    public bool CanUseFastMode => _isElevated && SelectedDrive is { SupportsMft: true };
-    public bool CanChooseFastMode => CanChooseDrive && _isElevated;
-    public bool ShowAdminBanner => !_isElevated && Drives.Any(d => d.SupportsMft);
-    public string FastModeReadiness => !_isElevated ? "Needs administrator access. Until then, drives are scanned in Standard mode."
-        : _preferFastMode ? "Used for local NTFS drives; other drives use Standard mode. Reads protected folder metadata."
-        : "Off. All drives are scanned in Standard mode.";
     public bool IsScanning { get => _isScanning; private set { _isScanning = value; NotifyState(); } }
     public bool IsAnalyzing { get => _isAnalyzing; private set { _isAnalyzing = value; NotifyState(); } }
     public bool CanChooseDrive => !IsScanning && !_isRefreshing;
@@ -272,7 +252,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.Root), ListSortDirection.Ascending));
         Drives.CollectionChanged += (_, _) =>
         {
-            foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
+            foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns) }) Notify(name);
         };
         FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
         _throughputTimer.Tick += (_, _) =>
@@ -308,7 +288,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     private void NotifyState()
     {
-        foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
+        foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp),         nameof(CurrentPath), nameof(MapHint),
             nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
             nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
         NotifyComparisonState();
@@ -384,7 +364,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal async Task StartScanAsync()
     {
         if (!CanScan || SelectedDrive is not { } selected) return;
-        bool summarizeAfterScan = AutoSummarize, fast = FastMode;
+        bool summarizeAfterScan = AutoSummarize;
         ScanSnapshot? completed = null;
         string outcome = "Failed";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
@@ -392,7 +372,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // Claim the scan slot before awaiting anything, so repeated clicks cannot start parallel scans.
         IsScanning = true;
         ShowDrives = false;
-        Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
+        Activity.BeginScan(selected.Root, "Standard enumeration (2 workers)");
         try
         {
             if (IsAnalyzing)
@@ -404,8 +384,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             ClearSnapshot();
             ScanStatus = "Reading your drive...";
-            ScanDetail = fast ? "Reading raw NTFS MFT records in large batches. No directory traversal or USN journal is required."
-                : "Enumerating folder metadata. Progress is indeterminate because the file count is not known in advance.";
+            ScanDetail = "Enumerating folder metadata. Progress is indeterminate because the file count is not known in advance.";
             cts.Token.ThrowIfCancellationRequested();
             var progress = new Progress<ScanProgress>(p =>
             {
@@ -414,8 +393,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 ShowScanProgress(p);
             });
             var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
-            StartThroughput(fast);
-            var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
+            StartThroughput();
+            var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, progress, cts.Token);
             // Counting is over, so the speed is removed while the results are prepared.
             StopThroughput();
             var children = await Task.Run(() => snapshot.Folders.Where(f => f.Parent is not null)
@@ -435,8 +414,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             or System.Security.SecurityException or PlatformNotSupportedException)
         {
             ScanStatus = "The drive could not be scanned.";
-            ScanDetail = fast ? "Fast MFT scan did not complete. Turn off Fast NTFS MFT scan on This PC to scan with normal filesystem access; no automatic fallback was performed."
-                : "Reconnect or unlock the drive, check permissions, and retry.";
+            ScanDetail = "Reconnect or unlock the drive, check permissions, and retry.";
             ScanNotice = ex.Message;
         }
         finally
@@ -475,12 +453,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
-    private void StartThroughput(bool fast)
+    private void StartThroughput()
     {
         _throughput.Reset();
-        _throughputHint = fast
-            ? "Speed: folder records read from the MFT per second, updated every second. Resolving folder paths afterwards shows no speed."
-            : "Speed: folders discovered per second, updated every second.";
+        _throughputHint = "Speed: folders discovered per second, updated every second.";
         Notify(nameof(ScanDetailToolTip));
         _throughputClock.Restart();
         _throughputTimer.Start();
@@ -999,39 +975,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         "and Review & summarize always shows the exact message first. Advice is read-only: DiskVibe never deletes or changes files.");
 
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
-        "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
+        "Scanning is read-only and local. It reads filesystem metadata with your normal access permissions, never opens user files or performs cleanup.\n\n" +
         "When Summarize automatically after scanning is enabled, completing a scan sends the data of the selected analysis type (Largest folders unless you pick another): up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
-        "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
+        "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Hard links may be counted repeatedly. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
+        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
         "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
-
-    private void Permissions_Click(object sender, RoutedEventArgs e)
-    {
-        if (!CanChooseDrive) return;
-        var dialog = new ScanAccessWindow(_isElevated) { Owner = this };
-        if (dialog.ShowDialog() != true || _isElevated) return;
-        try
-        {
-            string executable = Environment.ProcessPath ?? throw new InvalidOperationException("The application executable could not be located.");
-            var restarted = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true, Verb = "runas" });
-            if (restarted is null) { Notice = "Windows did not start an elevated app. Continue with Standard mode."; return; }
-            restarted.Dispose();
-            Close();
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            Notice = $"Administrator restart was not completed: {ex.Message}. Standard scanning remains available.";
-        }
-    }
-
-    private static bool IsAdministrator()
-    {
-        using var identity = WindowsIdentity.GetCurrent();
-        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-    }
 
     private void Issues_Click(object sender, RoutedEventArgs e)
     {

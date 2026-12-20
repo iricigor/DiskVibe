@@ -235,7 +235,7 @@ public sealed class PayloadTests : IDisposable
         Assert.Equal(expected, AnalysisPayloadBuilder.IsDescendant(parent, child));
 
     private Task<ScanSnapshot> ScanAsync() =>
-        new DiskScanner().ScanAsync(new(Path.GetPathRoot(_root)!, "Tests", "NTFS", 100_000, 50_000), _root, false, null, CancellationToken.None);
+        new DiskScanner().ScanAsync(new(Path.GetPathRoot(_root)!, "Tests", "NTFS", 100_000, 50_000), _root, null, CancellationToken.None);
 
     /// <summary>A whole-volume scan of made-up paths: each entry adds one file of the given size to a folder and creates its ancestors.</summary>
     private static ScanSnapshot Synthetic(string volumeRoot, IEnumerable<(string Path, long Bytes)> files)

@@ -1,7 +1,6 @@
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
-using System.Security.Principal;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -31,7 +30,7 @@ public sealed class NativeUiTests
             await File.WriteAllBytesAsync(Path.Combine(directory, "Users", "private-name", "Cache", "data.bin"), new byte[128]);
             var snapshot = await new DiskScanner().ScanAsync(
                 new(Path.GetPathRoot(directory)!, "UI test", "NTFS", 1_000_000, 500_000),
-                directory, false, null, CancellationToken.None);
+                directory, null, CancellationToken.None);
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
             {
@@ -80,13 +79,6 @@ public sealed class NativeUiTests
                     string otherRoot = snapshot.Volume.Root.StartsWith("Q", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
                     var refs = new VolumeInfo(otherRoot, "ReFS", "ReFS", 1000, 145);
                     main.SelectedDrive = refs;
-                    bool elevated = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
-                    main.FastMode = true;
-                    Assert.False(main.FastMode);
-                    Assert.Equal(elevated, main.CanChooseFastMode);
-                    Assert.Contains("Standard", main.FastModeReadiness);
-                    main.SelectedDrive = new(@"C:\", "Mapped network drive", "NTFS", 1000, 500) { IsLocal = false };
-                    Assert.False(main.CanUseFastMode);
                     main.Drives.Add(snapshot.Volume);
                     main.Drives.Add(refs);
                     main.SelectedDrive = snapshot.Volume;
@@ -95,11 +87,13 @@ public sealed class NativeUiTests
                     Assert.True(refs.IsLowSpace);
                     Assert.Equal("14% free", refs.FreePercentText);
                     Assert.False(snapshot.Volume.IsLowSpace);
-                    // The administrator bar appears only when fast scanning is possible but not yet available.
-                    Assert.Equal(!elevated, main.ShowAdminBanner);
                     VerifyDriveIcons(main);
                     VerifyDiskActivityOnThisPc(main, snapshot.Volume, performanceSettingsPath);
-                    VerifyScanAccessDialog(app);
+                    app.SetTheme(true);
+                    Assert.Equal("#FFF5F7FA", main.Background.ToString());
+                    Assert.Equal("#FF182334", main.Foreground.ToString());
+                    app.SetTheme(false);
+                    Assert.Equal("#FF0E131B", main.Background.ToString());
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -362,7 +356,7 @@ public sealed class NativeUiTests
         DataGridColumn Column(string header) => grid.Columns.Single(c => Equals(c.Header, header));
 
         await File.WriteAllBytesAsync(Path.Combine(cache, "folder-0", "old.bin"), new byte[300]);
-        var before = await new DiskScanner().ScanAsync(volume, directory, false, null, CancellationToken.None);
+        var before = await new DiskScanner().ScanAsync(volume, directory, null, CancellationToken.None);
         main.PresentSnapshot(before, Children(before));
         await main.RememberScanAsync(before);
         var saved = Assert.Single(history.List());
@@ -374,7 +368,7 @@ public sealed class NativeUiTests
         Directory.Delete(Path.Combine(cache, "folder-0"), recursive: true);
         await File.WriteAllBytesAsync(Path.Combine(cache, "data.bin"), new byte[4096]);
         await File.WriteAllBytesAsync(Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "Added")).FullName, "new.bin"), new byte[2048]);
-        var after = await new DiskScanner().ScanAsync(volume with { FreeBytes = 490_000 }, directory, false, null, CancellationToken.None);
+        var after = await new DiskScanner().ScanAsync(volume with { FreeBytes = 490_000 }, directory, null, CancellationToken.None);
         main.PresentSnapshot(after, Children(after));
         await main.RememberScanAsync(after);
         Assert.Equal(2, history.List().Count);
@@ -812,39 +806,6 @@ public sealed class NativeUiTests
         return Task.CompletedTask;
 
     });
-
-    private static void VerifyScanAccessDialog(App app)
-    {
-        var cancelled = new ScanAccessWindow(false);
-        cancelled.ContentRendered += (_, _) =>
-        {
-            Assert.Equal("#FF0E131B", cancelled.Background.ToString());
-            Assert.Equal("Current access: Standard user", ((TextBlock)cancelled.FindName("AccessLabel")).Text);
-            var keep = (Button)cancelled.FindName("KeepStandardButton");
-            Assert.True(keep.IsCancel);
-            Assert.True(keep.IsDefault);
-            Assert.Equal(Visibility.Visible, ((Button)cancelled.FindName("RestartButton")).Visibility);
-            cancelled.Close();
-        };
-        Assert.False(cancelled.ShowDialog());
-
-        var confirmed = new ScanAccessWindow(false);
-        confirmed.ContentRendered += (_, _) =>
-        {
-            app.SetTheme(true);
-            Assert.Equal("#FFF5F7FA", confirmed.Background.ToString());
-            Assert.Equal("#FF182334", confirmed.Foreground.ToString());
-            app.SetTheme(false);
-            ((Button)confirmed.FindName("RestartButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        };
-        Assert.True(confirmed.ShowDialog());
-
-        var elevated = new ScanAccessWindow(true);
-        Assert.Equal(Visibility.Collapsed, ((Button)elevated.FindName("RestartButton")).Visibility);
-        Assert.Equal(Visibility.Collapsed, ((Border)elevated.FindName("RestartNotice")).Visibility);
-        Assert.Equal("Close", ((Button)elevated.FindName("KeepStandardButton")).Content);
-        elevated.Close();
-    }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {

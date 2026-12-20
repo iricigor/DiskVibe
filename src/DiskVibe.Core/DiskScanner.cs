@@ -6,10 +6,9 @@ namespace DiskVibe.Core;
 
 public sealed class DiskScanner
 {
-    public Task<ScanSnapshot> ScanAsync(VolumeInfo volume, string scope, bool fast,
+    public Task<ScanSnapshot> ScanAsync(VolumeInfo volume, string scope,
         IProgress<ScanProgress>? progress, CancellationToken cancellationToken) =>
-        fast ? new NtfsMftScanner().ScanAsync(volume, scope, progress, cancellationToken)
-            : Task.Run(() => ScanCoreAsync(volume, scope, progress, cancellationToken), cancellationToken);
+        Task.Run(() => ScanCoreAsync(volume, scope, progress, cancellationToken), cancellationToken);
 
     private static async Task<ScanSnapshot> ScanCoreAsync(VolumeInfo volume, string scope,
         IProgress<ScanProgress>? progress, CancellationToken ct)

@@ -25,7 +25,7 @@ public partial class HistoryWindow : Window
         Explanation.Text = "DiskVibe keeps completed scans on this PC so that later scans can be compared with them. Each saved scan holds the drive's " +
             "name, capacity and free space, when and how it was scanned, its totals and error counts, and the paths and sizes of up to " +
             $"{store.MaxFolders:N0} of its largest folders. No file names or file contents are kept, and history is never uploaded. " +
-            "Fast NTFS MFT scans can include the names of protected folders.\n" +
+            "Scans saved by earlier versions with Fast NTFS MFT mode can include the names of protected folders.\n" +
             $"The newest {store.MaxScansPerScope} scans of each drive are kept; older ones are deleted automatically.";
         LocationBox.Text = store.Location;
         CompareButton.Visibility = current is null ? Visibility.Collapsed : Visibility.Visible;

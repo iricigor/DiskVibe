@@ -16,7 +16,6 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
     public string FreePercentText => $"{Math.Floor(FreePercent):0}% free";
     public string DisplayName => $"{(string.IsNullOrWhiteSpace(Label) ? "Local disk" : Label)} ({Root.TrimEnd('\\')})";
     public string CapacityText => $"{ByteSize.Format(FreeBytes)} free of {ByteSize.Format(TotalBytes)}";
-    public bool SupportsMft => NtfsMftScanner.IsSupportedScope(this, Root);
     public string MediaLabel => Media switch
     {
         DriveMedia.Nvme => "NVMe SSD",
