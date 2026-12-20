@@ -25,15 +25,9 @@ jobs:
           name: DiskVibe-win-x64
           path: artifacts\DiskVibe\
 
-  release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+  package:
     needs: build
     runs-on: windows-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: release-${{ github.run_number }}
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -78,12 +72,28 @@ jobs:
           }
           $expected.Dispose()
           $expectedIcon.Dispose()
+          Get-FileHash artifacts\release\*.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" }
       - name: Save release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: DiskVibe-release-win-x64
           path: artifacts\release\*.exe
           if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: package
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.run_number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DiskVibe-release-win-x64
+          path: artifacts\release
       - name: Create GitHub release
         shell: pwsh
         env:
