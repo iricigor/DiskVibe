@@ -3,6 +3,38 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:DiskVibe">
     <UserControl.Resources>
+        <Style x:Key="MetricGraph" TargetType="{x:Type local:ActivityGraph}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Margin" Value="0,4,12,8"/>
+            <Setter Property="Stroke" Value="{DynamicResource SelectedBorderBrush}"/>
+            <Setter Property="Track" Value="{DynamicResource DriveTrackBrush}"/>
+            <Setter Property="MarkFill" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Marks" Value="{Binding ScanMarks}"/>
+        </Style>
+        <DataTemplate x:Key="ActivityHistories">
+            <UniformGrid Columns="3" Margin="0,8,0,0">
+                <StackPanel>
+                    <TextBlock Text="Active time (0-100%)" Style="{StaticResource Muted}" FontSize="11"/>
+                    <local:ActivityGraph Style="{StaticResource MetricGraph}" Values="{Binding History}" AutomationProperties.Name="Active time over the last minute"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding ReadScale}" Style="{StaticResource Muted}" FontSize="11"/>
+                    <local:ActivityGraph Style="{StaticResource MetricGraph}" Values="{Binding ReadHistory}" Maximum="0" AutomationProperties.Name="Read throughput over the last minute"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding WriteScale}" Style="{StaticResource Muted}" FontSize="11"/>
+                    <local:ActivityGraph Style="{StaticResource MetricGraph}" Values="{Binding WriteHistory}" Maximum="0" AutomationProperties.Name="Write throughput over the last minute"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding TransferScale}" Style="{StaticResource Muted}" FontSize="11"/>
+                    <local:ActivityGraph Style="{StaticResource MetricGraph}" Values="{Binding TransferHistory}" Maximum="0" AutomationProperties.Name="I/O operations over the last minute"/>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="{Binding ResponseScale}" Style="{StaticResource Muted}" FontSize="11"/>
+                    <local:ActivityGraph Style="{StaticResource MetricGraph}" Values="{Binding ResponseHistory}" Maximum="0" AutomationProperties.Name="Response time over the last minute"/>
+                </StackPanel>
+            </UniformGrid>
+        </DataTemplate>
         <Style x:Key="Caption" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -29,6 +61,7 @@
         <DataTemplate x:Key="WideRow">
             <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GridLineBrush}" Padding="0,6">
                 <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="250"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/>
                         <ColumnDefinition Width="104"/><ColumnDefinition Width="98"/><ColumnDefinition Width="*" MinWidth="120"/>
@@ -41,17 +74,15 @@
                     <TextBlock Grid.Column="3" Text="{Binding Write}" Style="{StaticResource Metric}"/>
                     <TextBlock Grid.Column="4" Text="{Binding Transfers}" Style="{StaticResource Metric}"/>
                     <TextBlock Grid.Column="5" Text="{Binding Response}" Style="{StaticResource Metric}"/>
-                    <local:ActivityGraph Grid.Column="6" Height="28" Values="{Binding History}" Marks="{Binding ScanMarks}"
-                                         Stroke="{DynamicResource SelectedBorderBrush}" Track="{DynamicResource DriveTrackBrush}" MarkFill="{DynamicResource AccentBrush}"
-                                         AutomationProperties.Name="Active time over the last minute"/>
+                    <ContentPresenter Grid.Row="1" Grid.ColumnSpan="7" Content="{Binding}" ContentTemplate="{StaticResource ActivityHistories}"/>
                 </Grid>
             </Border>
         </DataTemplate>
         <DataTemplate x:Key="CompactRow">
             <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource GridLineBrush}" Padding="0,6">
                 <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="140"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="1.2*" MinWidth="90"/></Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="140"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                     <Border Grid.RowSpan="2" Width="3" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left" Margin="-10,0,0,0"
                             Visibility="{Binding IsScanTarget, Converter={StaticResource VisibleWhenTrue}}"/>
                     <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource DiskIdentity}"/>
@@ -59,11 +90,9 @@
                         <Run Text="{Binding Active, Mode=OneWay}" FontSize="15" FontWeight="SemiBold"/>
                         <Run Text="active" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
                     </TextBlock>
-                    <local:ActivityGraph Grid.Column="2" Height="28" Values="{Binding History}" Marks="{Binding ScanMarks}"
-                                         Stroke="{DynamicResource SelectedBorderBrush}" Track="{DynamicResource DriveTrackBrush}" MarkFill="{DynamicResource AccentBrush}"
-                                         AutomationProperties.Name="Active time over the last minute"/>
-                    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource MutedBrush}"
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Summary}" FontSize="11" Foreground="{DynamicResource MutedBrush}"
                                TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <ContentPresenter Grid.Row="2" Grid.ColumnSpan="2" Content="{Binding}" ContentTemplate="{StaticResource ActivityHistories}"/>
                 </Grid>
             </Border>
         </DataTemplate>
@@ -97,11 +126,13 @@
                 <TextBlock Grid.Column="3" Text="Write" Style="{StaticResource Caption}" ToolTip="Bytes written to the disk per second"/>
                 <TextBlock Grid.Column="4" Text="I/O operations" Style="{StaticResource Caption}" ToolTip="Completed read and write requests per second"/>
                 <TextBlock Grid.Column="5" Text="Response time" Style="{StaticResource Caption}" ToolTip="Average time to complete one request"/>
-                <TextBlock Grid.Column="6" Text="Active time, last 60 s (shaded while scanning)" Style="{StaticResource Caption}" TextAlignment="Left" Margin="0"
-                           TextTrimming="CharacterEllipsis"/>
             </Grid>
-            <ItemsControl x:Name="DiskRows" ItemsSource="{Binding Disks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
-                          AutomationProperties.Name="Activity of each physical disk" Margin="0,4,0,0"/>
+            <TextBlock Text="Last 60 s. Throughput, I/O and response graphs scale independently to their labelled maximum."
+                       Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0"/>
+            <TextBlock Text="{Binding ScanDiskUnavailable}" Visibility="{Binding HasScanDisk, Converter={StaticResource VisibleWhenFalse}}"
+                       Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+            <ItemsControl x:Name="DiskRows" ItemsSource="{Binding VisibleDisks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
+                          AutomationProperties.Name="Physical disk activity, limited to the scanned drive during a scan" Margin="0,4,0,0"/>
 
             <TextBlock Text="{Binding ProcessText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
                        ToolTip="This app's own I/O across all drives, from Windows process counters. It includes reads served from the file cache and directory listings (other), so it is not a share of any disk's activity."/>

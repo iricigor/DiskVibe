@@ -158,13 +158,20 @@ public sealed class DiskActivityTests
         Assert.Contains("not reported by Windows", monitor.ProcessText);
 
         monitor.BeginScan(@"R:\", "Standard enumeration (2 workers)");
+        Assert.Same(virtualDisk, Assert.Single(monitor.VisibleDisks.Cast<DiskActivityRow>()));
         for (int i = 0; i < DiskActivityMonitor.HistoryLength + 10; i++) monitor.Apply(live);
         Assert.Equal(DiskActivityMonitor.HistoryLength, shared.History.Length);
+        Assert.Equal(DiskActivityMonitor.HistoryLength, shared.ReadHistory.Length);
+        Assert.Equal(DiskActivityMonitor.HistoryLength, shared.WriteHistory.Length);
+        Assert.Equal(DiskActivityMonitor.HistoryLength, shared.TransferHistory.Length);
+        Assert.Equal(DiskActivityMonitor.HistoryLength, shared.ResponseHistory.Length);
+        Assert.All(virtualDisk.ResponseHistory, Assert.Null);
         Assert.All(shared.ScanMarks, Assert.True);
         Assert.True(virtualDisk.IsScanTarget);
         Assert.False(shared.IsScanTarget);
         Assert.Contains("scanning", virtualDisk.Details);
         monitor.EndScan("Completed", TimeSpan.FromSeconds(70));
+        Assert.Equal(2, monitor.VisibleDisks.Cast<DiskActivityRow>().Count());
         var report = Assert.IsType<ScanActivityReport>(monitor.LastReport);
         Assert.Equal(DiskActivityMonitor.HistoryLength + 10, report.Samples);
         Assert.Equal("Disk 2 (R:)", report.Disks[0].Label);
@@ -185,6 +192,30 @@ public sealed class DiskActivityTests
         monitor.Start();
         monitor.EndScan("Cancelled");
         Assert.Equal("Cancelled", monitor.LastReport?.Outcome);
+        monitor.Apply(live);
+        monitor.BeginScan(@"Z:\", "Standard enumeration (2 workers)");
+        Assert.Empty(monitor.VisibleDisks.Cast<DiskActivityRow>());
+        Assert.False(monitor.HasScanDisk);
+        Assert.Contains("Z:", monitor.ScanDiskUnavailable);
+        monitor.EndScan("Completed");
+    }
+
+    [Fact]
+    public void MonitoringPreferencePersistsAndInvalidSettingsAreReported()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "DiskVibe-performance-" + Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "performance.json");
+        try
+        {
+            Assert.False(PerformanceSettings.Load(path).MonitorPerformance);
+            new PerformanceSettings(true).Save(path);
+            Assert.True(PerformanceSettings.Load(path).MonitorPerformance);
+            new PerformanceSettings(false).Save(path);
+            Assert.False(PerformanceSettings.Load(path).MonitorPerformance);
+            File.WriteAllText(path, "invalid");
+            Assert.Throws<System.Text.Json.JsonException>(() => PerformanceSettings.Load(path));
+        }
+        finally { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
     }
 
     internal static ActivitySample Sample(params DiskActivity[] disks) => new(DateTimeOffset.Now, disks);

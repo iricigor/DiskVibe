@@ -20,6 +20,7 @@ public static class ComparisonPayloadBuilder
         3. "## Worth investigating": up to 3 one-line bullets on growth worth checking (caches, downloads, temporary files, logs,
            containers or VMs, build artifacts, updates), only when the data supports it, each with a safe manual step.
         4. "## Follow-up questions": exactly 3 short questions the user could ask next, as bullets.
+        {{AnalysisPayloadBuilder.FollowUpGuidance}}
         Quote sizes and changes as given (for example "+1.2 GiB"); never write byte counts. Sizes are logical file lengths, not allocated space.
         Status "removed" means the folder was not found in the current scan (deleted, renamed, moved, or now skipped).
         Status "not recorded before" means its earlier size is only known to be at most the "before" value.

@@ -17,6 +17,42 @@ public sealed class HistoryTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     [Fact]
+    public void LargeComparisonLoadsHistoryAndFindsChangesWithinTwoSeconds()
+    {
+        var beforeRoot = new FolderEntry(@"Q:\", null) { RecursiveBytes = 19_999 };
+        var beforeFolders = new List<FolderEntry> { beforeRoot };
+        for (int i = 0; i < 19_999; i++)
+            beforeFolders.Add(new FolderEntry($@"Q:\old-{i}", beforeRoot) { RecursiveBytes = 1 });
+        var before = new ScanSnapshot(Drive, @"Q:\", Standard, DateTimeOffset.Now.AddDays(-1), TimeSpan.Zero, beforeFolders, 0, 0, []);
+        var store = new ScanHistoryStore(HistoryFolder);
+        var saved = store.Save(before)!;
+        var root = new FolderEntry(@"Q:\", null) { RecursiveBytes = 400_000 };
+        var folders = new List<FolderEntry> { root };
+        var parent = root;
+        for (int i = 0; i < 80; i++)
+        {
+            parent = new FolderEntry(Path.Combine(parent.Path, "sub"), parent) { RecursiveBytes = 400_000 };
+            folders.Add(parent);
+        }
+        for (int i = 0; i < 400_000; i++)
+            folders.Add(new FolderEntry(Path.Combine(parent.Path, $"new-{i}"), parent) { RecursiveBytes = 1 });
+        var current = new ScanSnapshot(Drive, @"Q:\", Standard, DateTimeOffset.Now, TimeSpan.Zero, folders, 0, 0, []);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var comparison = ScanComparison.Create(current, store.Load(saved));
+        timer.Stop();
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"Loading and comparing 400,000 folders took {timer.Elapsed.TotalSeconds:0.00}s.");
+        Assert.Equal(400_000 - 19_999, comparison.MeasuredChange);
+        Assert.Equal(100, comparison.LargestChanges.Count);
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(parent).Kind);
+        Assert.Equal(19_999, comparison.MissingChildren(root).Count);
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        Assert.Throws<OperationCanceledException>(() => store.Load(saved, cancelled.Token));
+        Assert.Throws<OperationCanceledException>(() => ScanComparison.Create(current, store.Load(saved),
+            cancellationToken: cancelled.Token));
+    }
+
+    [Fact]
     public async Task CompletedScansSurviveARestartWithoutFileNames()
     {
         var data = Directory.CreateDirectory(Path.Combine(_root, "Data")).FullName;

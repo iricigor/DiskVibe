@@ -87,14 +87,8 @@
                                 <TextBlock Text="Refresh"/>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="MonitorButton" DockPanel.Dock="Right" Click="MonitorActivity_Click" VerticalAlignment="Center" Margin="0,0,10,0"
-                                AutomationProperties.Name="{Binding Activity.ToggleText}"
-                                ToolTip="Optional: show live activity of each physical disk from Windows performance counters, before and during scans. Stays on this PC.">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBlock Text="{Binding Activity.ToggleText}"/>
-                            </StackPanel>
-                        </Button>
+                        <ToggleButton x:Name="MonitorButton" DockPanel.Dock="Right" Style="{StaticResource MonitorSwitch}"
+                                      IsChecked="{Binding MonitorPerformance, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <Button DockPanel.Dock="Right" Click="History_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" Margin="0,0,10,0"
                                 AutomationProperties.Name="Scan history" ToolTip="See and delete the scans saved on this PC">
                             <StackPanel Orientation="Horizontal">
@@ -128,8 +122,11 @@
                     </Grid>
                 </Border>
 
-                <local:DiskActivityPanel Grid.Row="2" x:Name="DrivesActivityPanel" DataContext="{Binding Activity}" Margin="0,0,0,20"
-                                         Visibility="{Binding IsRunning, Converter={StaticResource VisibleWhenTrue}}"/>
+                <ScrollViewer Grid.Row="2" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,20"
+                              Visibility="{Binding Activity.IsRunning, Converter={StaticResource VisibleWhenTrue}}">
+                    <local:DiskActivityPanel x:Name="DrivesActivityPanel" DataContext="{Binding Activity}"
+                                             Visibility="{Binding IsRunning, Converter={StaticResource VisibleWhenTrue}}"/>
+                </ScrollViewer>
 
                 <ListBox Grid.Row="3" x:Name="DrivePicker" ItemsSource="{Binding DriveView}" SelectedItem="{Binding SelectedDrive}"
                          IsEnabled="{Binding CanChooseDrive}" Background="Transparent" Foreground="{DynamicResource ForegroundBrush}" BorderThickness="0"
@@ -320,8 +317,7 @@
                                         Style="{StaticResource DriveUsageBar}" Margin="0,4,0,0"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="{Binding Activity.ToggleText}" Click="MonitorActivity_Click" Padding="10,5" Margin="0,0,8,0"
-                                ToolTip="Optional: watch each physical disk's activity, including while this scan runs. Stays on this PC."/>
+                        <ToggleButton Style="{StaticResource MonitorSwitch}" IsChecked="{Binding MonitorPerformance, Mode=TwoWay}" Margin="0,0,8,0"/>
                         <Button Content="Skipped areas" Click="Issues_Click" IsEnabled="{Binding HasSnapshot}" Padding="10,5" Margin="0,0,8,0"/>
                         <Button Content="Cancel scan" Click="CancelScan_Click" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"/>
                         <Button Content="Scan again" Click="Scan_Click" IsEnabled="{Binding CanScan}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenFalse}}"
@@ -455,8 +451,14 @@
                             <StackPanel Margin="0,0,0,10">
                                 <DockPanel>
                                     <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Copilot summary" FontSize="18" FontWeight="SemiBold"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,10,0" VerticalAlignment="Center">
+                                            <TextBlock Text="&#x2726; AI" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                        </Border>
+                                        <TextBlock Text="Copilot insights" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    </StackPanel>
                                 </DockPanel>
+                                <TextBlock Text="AI-generated guidance. Review before acting." Style="{StaticResource Muted}" FontSize="11" Margin="0,7,0,0"/>
                                 <DockPanel Margin="0,12,0,6">
                                     <Button Content="About analysis types…" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="AnalysisTypes_Click" VerticalAlignment="Center"/>
                                     <TextBlock Text="Analysis type" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -470,7 +472,17 @@
                                 <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
                                 <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,10,0,0"/>
                             </StackPanel>
-                            <DockPanel Grid.Row="1">
+                            <Border Grid.Row="1" x:Name="AiResponseCard" Background="{DynamicResource SurfaceBrush}"
+                                    BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="3,0,0,0" CornerRadius="8" Padding="14,12">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="&#x2726;  AI response" Foreground="{DynamicResource LinkBrush}"
+                                           FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <TextBlock DockPanel.Dock="Top" Text="{Binding AnalysisCaption}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding AnalysisCaption}" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite">
                                     <TextBlock.Style>
@@ -482,8 +494,10 @@
                                 <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
                                                     AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
                             </DockPanel>
+                            </Border>
                             <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
-                                <TextBlock Text="Ask a follow-up" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,6"/>
+                                <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock Text="Ask Copilot about this same scan" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,8"/>
                                 <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
@@ -492,6 +506,8 @@
                                                 <DockPanel>
                                                     <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="9" DockPanel.Dock="Right" VerticalAlignment="Center"
                                                                Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"/>
+                                                    <TextBlock Text="&#xE8F2;" FontFamily="Segoe MDL2 Assets" FontSize="14" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                                               Foreground="{DynamicResource LinkBrush}" Margin="0,0,10,0"/>
                                                     <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
                                                 </DockPanel>
                                             </Button>

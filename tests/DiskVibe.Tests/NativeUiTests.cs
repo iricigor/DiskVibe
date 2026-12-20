@@ -62,6 +62,7 @@ public sealed class NativeUiTests
                     bool waitForCancellation = false;
                     var analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var history = new ScanHistoryStore(historyFolder);
+                    string performanceSettingsPath = Path.Combine(historyFolder, "performance.json");
                     var main = new MainWindow(async (payload, progress, ct) =>
                     {
                         sent.Add(payload);
@@ -69,7 +70,8 @@ public sealed class NativeUiTests
                         analysisEntered.TrySetResult();
                         if (waitForCancellation) await Task.Delay(Timeout.Infinite, ct);
                         return summary;
-                    }, refreshDrives: false, history: history, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()));
+                    }, refreshDrives: false, history: history, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()),
+                        performanceSettingsPath: performanceSettingsPath);
                     main.Measure(new Size(1400, 960));
                     main.Arrange(new Rect(0, 0, 1400, 960));
                     Assert.False(main.CanAnalyze);
@@ -96,7 +98,8 @@ public sealed class NativeUiTests
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
                     VerifyDriveIcons(main);
-                    VerifyDiskActivityOnThisPc(main, snapshot.Volume);
+                    VerifyDiskActivityOnThisPc(main, snapshot.Volume, performanceSettingsPath);
+                    VerifyScanAccessDialog(app);
 
                     var cancelled = new ConsentWindow(snapshot);
                     Assert.Null(cancelled.ApprovedPayload);
@@ -203,6 +206,9 @@ public sealed class NativeUiTests
                         Assert.DoesNotContain("Follow-up questions", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
                         Assert.Contains(view.Document.Blocks.OfType<Paragraph>(), p => p.FontSize == 15.5);
                         VerifyThemeSwitch(main, completed, view);
+                        Assert.Equal("#FF111822", ((Border)main.FindName("AiResponseCard")).Background.ToString());
+                        Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "\u2726  AI response");
+                        Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "Continue with a follow-up");
 
                         // A follow-up resends exactly the snapshot already shared, plus the question and earlier answer.
                         string question = main.FollowUps[1];
@@ -380,6 +386,12 @@ public sealed class NativeUiTests
         Assert.True(main.IsComparing);
         var comparison = main.Comparison!;
         Assert.Equal(saved.Id, comparison.Baseline.Id);
+        await main.CompareAsync(null);
+        using (var locked = new FileStream(Path.Combine(history.Location, saved.Id + ".json.gz"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await main.CompareAsync(saved);
+            Assert.Same(comparison, main.Comparison);
+        }
         Assert.Equal("", main.ComparisonWarnings);
         Assert.Contains("Compared with the scan from", main.HistoryText);
         Assert.Contains("used space +9.8 KiB".Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), main.HistoryText);
@@ -436,6 +448,8 @@ public sealed class NativeUiTests
         Assert.StartsWith("Changes since", main.AnalysisCaption);
 
         // The history window offers the previous scan of this drive, never the open results themselves.
+        string otherRoot = volume.Root.Equals(@"Q:\", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
+        var unrelated = history.Save(before with { Volume = volume with { Root = otherRoot }, Scope = otherRoot })!;
         var picker = new HistoryWindow(history, after, main.SavedScan!.Id);
         picker.ContentRendered += (_, _) =>
         {
@@ -445,16 +459,29 @@ public sealed class NativeUiTests
             Assert.True(compare.IsEnabled);
             list.SelectedItem = Assert.Single(picker.Rows, r => r.IsCurrent);
             Assert.False(compare.IsEnabled);
+            var other = Assert.Single(picker.Rows, r => r.Scan.Id == unrelated.Id);
+            Assert.True(other.ComparisonUnavailable);
+            list.SelectedItem = other;
+            list.ScrollIntoView(other);
+            list.UpdateLayout();
+            var disabledRow = (DataGridRow)list.ItemContainerGenerator.ContainerFromItem(other);
+            Assert.Equal(.55, disabledRow.Opacity);
+            Assert.False(compare.IsEnabled);
+            Assert.True(((Button)picker.FindName("DeleteButton")).IsEnabled);
+            compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Null(picker.SelectedScan);
             list.SelectedItem = Assert.Single(picker.Rows, r => r.CanCompare);
             compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         Assert.True(picker.ShowDialog());
         Assert.Equal(saved.Id, picker.SelectedScan!.Id);
+        history.Delete(unrelated);
 
         var manager = new HistoryWindow(history);
         manager.ContentRendered += (_, _) =>
         {
             Assert.Equal(Visibility.Collapsed, ((Button)manager.FindName("CompareButton")).Visibility);
+            Assert.All(manager.Rows, row => Assert.False(row.ComparisonUnavailable));
             ((DataGrid)manager.FindName("ScanList")).SelectedItem = manager.Rows.Single(r => r.Scan.Id == saved.Id);
             ((Button)manager.FindName("DeleteButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Single(manager.Rows);
@@ -625,6 +652,7 @@ public sealed class NativeUiTests
         Assert.Equal("#FF182334", document.Foreground.ToString());
         Assert.Equal("#FF2E5C20", code.Foreground.ToString());
         Assert.Equal("#FFF5F7FA", consent.Background.ToString());
+        Assert.Equal("#FFEDF1F6", ((Border)main.FindName("AiResponseCard")).Background.ToString());
         Assert.Equal("#FF182334", preview.Foreground.ToString());
         Assert.Equal("#FFEDF1F6", preview.Background.ToString());
         Assert.Same(document, view.Document);
@@ -640,20 +668,21 @@ public sealed class NativeUiTests
         consent.Close();
     }
 
-    private static void VerifyDiskActivityOnThisPc(MainWindow main, VolumeInfo volume) => RunWithDispatcher(() =>
+    private static void VerifyDiskActivityOnThisPc(MainWindow main, VolumeInfo volume, string performanceSettingsPath) => RunWithDispatcher(() =>
     {
         // Monitoring is optional: nothing is sampled until the start page's button is used.
         var panel = (DiskActivityPanel)main.FindName("DrivesActivityPanel");
-        var button = (Button)main.FindName("MonitorButton");
+        var button = (ToggleButton)main.FindName("MonitorButton");
         // The window is not shown yet, so let pending data binding run first.
         PumpMessages();
         Assert.Same(main.Activity, panel.DataContext);
         Assert.False(main.Activity.IsRunning);
         Assert.Equal(Visibility.Collapsed, panel.Visibility);
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        button.IsChecked = true;
+        PumpMessages();
         Assert.True(main.Activity.IsRunning);
         Assert.Equal(Visibility.Visible, panel.Visibility);
-        Assert.Equal("Stop monitoring", System.Windows.Automation.AutomationProperties.GetName(button));
+        Assert.Equal("Monitor performance", System.Windows.Automation.AutomationProperties.GetName(button));
 
         main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk($"0 {volume.Root[..2]}", 100, 3 * 1024 * 1024, response: 12)));
         // An unshown window is not laid out, so the rendering is checked on a standalone panel bound to the same monitor.
@@ -666,7 +695,11 @@ public sealed class NativeUiTests
         }
         Layout(1200);
         Assert.False(view.IsCompact);
-        var graph = Assert.Single(VisualDescendants(view).OfType<ActivityGraph>());
+        var graphs = VisualDescendants(view).OfType<ActivityGraph>().ToArray();
+        Assert.Equal(5, graphs.Length);
+        var graph = graphs[1];
+        Assert.Equal(0, graph.Maximum);
+        Assert.Equal(3 * 1024 * 1024, graph.Values[^1]);
         // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
         var drawing = VisualTreeHelper.GetDrawing(graph);
         Assert.NotNull(drawing);
@@ -682,17 +715,59 @@ public sealed class NativeUiTests
         // Narrow hosts, such as the results page's map area, switch to two-line rows instead of clipping columns.
         Layout(600);
         Assert.True(view.IsCompact);
+        Assert.Equal(5, VisualDescendants(view).OfType<ActivityGraph>().Count());
         Assert.Equal(Visibility.Collapsed, ((Grid)view.FindName("WideHeader")).Visibility);
         Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text.StartsWith("Read n/a  •  Write n/a"));
         Layout(1200);
         Assert.False(view.IsCompact);
 
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var restarted = new MainWindow((_, _, _) => Task.FromResult(""), refreshDrives: false,
+            activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()),
+            performanceSettingsPath: performanceSettingsPath);
+        Assert.True(restarted.MonitorPerformance);
+        PumpMessages();
+        Assert.True(((ToggleButton)restarted.FindName("MonitorButton")).IsChecked);
+        restarted.Close();
+        button.IsChecked = false;
+        PumpMessages();
         Assert.False(main.Activity.IsRunning);
         Assert.Equal(Visibility.Collapsed, panel.Visibility);
         return Task.CompletedTask;
+
     });
 
+    private static void VerifyScanAccessDialog(App app)
+    {
+        var cancelled = new ScanAccessWindow(false);
+        cancelled.ContentRendered += (_, _) =>
+        {
+            Assert.Equal("#FF0E131B", cancelled.Background.ToString());
+            Assert.Equal("Current access: Standard user", ((TextBlock)cancelled.FindName("AccessLabel")).Text);
+            var keep = (Button)cancelled.FindName("KeepStandardButton");
+            Assert.True(keep.IsCancel);
+            Assert.True(keep.IsDefault);
+            Assert.Equal(Visibility.Visible, ((Button)cancelled.FindName("RestartButton")).Visibility);
+            cancelled.Close();
+        };
+        Assert.False(cancelled.ShowDialog());
+
+        var confirmed = new ScanAccessWindow(false);
+        confirmed.ContentRendered += (_, _) =>
+        {
+            app.SetTheme(true);
+            Assert.Equal("#FFF5F7FA", confirmed.Background.ToString());
+            Assert.Equal("#FF182334", confirmed.Foreground.ToString());
+            app.SetTheme(false);
+            ((Button)confirmed.FindName("RestartButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        Assert.True(confirmed.ShowDialog());
+
+        var elevated = new ScanAccessWindow(true);
+        Assert.Equal(Visibility.Collapsed, ((Button)elevated.FindName("RestartButton")).Visibility);
+        Assert.Equal(Visibility.Collapsed, ((Border)elevated.FindName("RestartNotice")).Visibility);
+        Assert.Equal("Close", ((Button)elevated.FindName("KeepStandardButton")).Content);
+        elevated.Close();
+    }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
     {
