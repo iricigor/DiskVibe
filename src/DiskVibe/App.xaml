@@ -273,9 +273,9 @@
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
             <Setter Property="Background" Value="{DynamicResource InfoBackgroundBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource InfoBorderBrush}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Padding" Value="12,8"/>
-            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -313,7 +313,16 @@
             </Setter>
             <Setter Property="ItemTemplate">
                 <Setter.Value>
-                    <DataTemplate><TextBlock Text="{Binding ShortName}"/></DataTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding ShortName}">
+                            <TextBlock.ToolTip>
+                                <StackPanel MaxWidth="360">
+                                    <TextBlock Text="{Binding Examines}" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding Limits}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                    </DataTemplate>
                 </Setter.Value>
             </Setter>
             <Setter Property="ItemContainerStyle">
@@ -325,7 +334,6 @@
                         <Setter Property="Margin" Value="0,0,6,6"/>
                         <Setter Property="Cursor" Value="Hand"/>
                         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                        <Setter Property="ToolTip" Value="{Binding Examines}"/>
                         <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
                         <Setter Property="AutomationProperties.HelpText" Value="{Binding Examines}"/>
                         <Setter Property="Template">
