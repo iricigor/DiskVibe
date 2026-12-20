@@ -209,6 +209,7 @@ public sealed class NativeUiTests
                         Assert.Equal("#FF111822", ((Border)main.FindName("AiResponseCard")).Background.ToString());
                         Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "\u2726  AI response");
                         Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "Continue with a follow-up");
+                        VerifyInsightsLayout(main);
 
                         // A follow-up resends exactly the snapshot already shared, plus the question and earlier answer.
                         string question = main.FollowUps[1];
@@ -624,6 +625,34 @@ public sealed class NativeUiTests
     }
 
     // SystemCommands posts WM_SYSCOMMAND; let the message loop process it.
+    private static void VerifyInsightsLayout(MainWindow main)
+    {
+        PumpMessages();
+        var help = (Button)main.FindName("AnalysisTypeHelp");
+        Assert.Equal(main.AnalysisTypeDescription, help.ToolTip);
+        var automatic = (CheckBox)main.FindName("AutoSummaryToggle");
+        Assert.Equal(main.AutoSummaryDescription, automatic.ToolTip);
+        var pane = (Border)main.FindName("InsightsPane");
+        var response = (Border)main.FindName("AiResponseCard");
+        var questions = (ItemsControl)main.FindName("FollowUpList");
+        var content = (UIElement)main.Content;
+        foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800) })
+        {
+            content.Measure(size);
+            content.Arrange(new Rect(size));
+            content.UpdateLayout();
+            Assert.True(response.ActualHeight >= pane.ActualHeight * .5,
+                $"Response occupies {response.ActualHeight} of {pane.ActualHeight} at {size}.");
+            var followUp = Assert.Single(VisualDescendants(questions).OfType<Button>(),
+                button => Equals(button.DataContext, main.FollowUps[0]));
+            Assert.Equal(11, followUp.FontSize);
+            Assert.True(followUp.ActualHeight >= 24);
+            var responseBottom = response.TranslatePoint(new Point(0, response.ActualHeight), pane).Y;
+            var questionsTop = questions.TranslatePoint(new Point(), pane).Y;
+            Assert.True(questionsTop >= responseBottom, "Follow-ups must not cover the response.");
+        }
+    }
+
     private static void PumpMessages() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
     [DllImport("user32.dll")]

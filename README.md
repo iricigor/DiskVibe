@@ -5,8 +5,10 @@ Scan and explore locally, then optionally ask GitHub Copilot for reviewable clea
 
 ## Run
 
-Download the published Windows x64 `DiskVibe.exe` and double-click it.
-No installer, terminal or app account is needed for disk browsing.
+Download Windows x64 `DiskVibe.exe` from the [latest GitHub release](https://github.com/iricigor/DiskVibe/releases/latest)
+and double-click it, or use `DiskVibe-Setup-win-x64.exe` for a per-user installation with a Start menu shortcut
+and an optional desktop shortcut. Both executables carry the DiskVibe icon; the installer needs no administrator
+rights. No installer, terminal or app account is required for disk browsing.
 
 For development, install the .NET 10 SDK on Windows:
 
@@ -27,6 +29,26 @@ so that start is slightly slower.
 AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through
 Microsoft.Copilot.SDK 2.0.16 (runtime protocol 4; verified with Copilot CLI 1.0.128). If a CLI update
 changes the protocol, DiskVibe explains that the CLI and DiskVibe must be updated together and sends nothing.
+
+### Release pipeline
+
+The Windows build workflow builds, tests and publishes a self-contained x64 app on pushes and pull requests.
+After a push to `main` (including a merged pull request), its release job compiles the Inno Setup installer
+and creates a GitHub release at that exact commit, attaching `DiskVibe.exe` and `DiskVibe-Setup-win-x64.exe`.
+Versions are `0.1.<workflow run number>` (tagged `v0.1.<workflow run number>`); gaps are expected because PR
+builds also consume run numbers. The app and installer share that version. A failed build or test prevents
+the release, and PRs never receive release write permissions. A manual workflow run on `main` can also publish;
+rerunning the same workflow updates the same release assets instead of creating another release.
+
+The installer definition is `packaging\DiskVibe.iss`, compiled with Inno Setup 6.6.1. To build it locally after
+publishing the app to `artifacts\DiskVibe`, run:
+
+```powershell
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.1.0 .\packaging\DiskVibe.iss
+```
+
+The installer is written to `artifacts\release`. Releases are unsigned; Windows may show a SmartScreen
+warning. Installation does not install or sign in to Copilot, and uninstalling does not remove saved scan history.
 
 ## Using the app
 
@@ -78,12 +100,16 @@ changes the protocol, DiskVibe explains that the CLI and DiskVibe must be update
    follow-up questions shown as buttons.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
-   as chat buttons; Copilot is asked to keep each to eight words and 60 characters, without full paths or repeated sizes.
+   as compact chat buttons below the answer without covering it; Copilot is asked to keep each to eight words
+   and 60 characters, without full paths or repeated sizes.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
-9. Pick the **Analysis type** at the top of the Copilot pane. The text below the choices says what the type
-   examines and its limits, each answer is labelled with the type that produced it, and **About analysis types…**
-   lists them all. Every type is read-only advice; DiskVibe never deletes or changes files.
+9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
+   or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
+   with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
+   hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
+   These explanations stay out of the reading area so the answer receives most of the pane's height.
+   Every type is read-only advice; DiskVibe never deletes or changes files.
 
    | Type | Examines | Limits |
    | --- | --- | --- |

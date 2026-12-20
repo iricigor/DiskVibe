@@ -445,75 +445,82 @@
                                   ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="Transparent" ShowsPreview="True"
                                   ToolTip="Drag to resize the Copilot summary" AutomationProperties.Name="Resize Copilot summary"/>
 
-                    <Border Grid.Column="2" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                    <Border Grid.Column="2" x:Name="InsightsPane" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                             <StackPanel Margin="0,0,0,10">
                                 <DockPanel>
                                     <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal">
-                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,10,0" VerticalAlignment="Center"
+                                                ToolTip="AI-generated guidance. Review before acting.">
                                             <TextBlock Text="&#x2726; AI" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentForegroundBrush}"/>
                                         </Border>
                                         <TextBlock Text="Copilot insights" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <TextBlock Text="AI-generated guidance. Review before acting." Style="{StaticResource Muted}" FontSize="11" Margin="0,7,0,0"/>
-                                <DockPanel Margin="0,12,0,6">
-                                    <Button Content="About analysis types…" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="AnalysisTypes_Click" VerticalAlignment="Center"/>
+                                <DockPanel Margin="0,8,0,4">
+                                    <Button x:Name="AnalysisTypeHelp" Content="About analysis types…" DockPanel.Dock="Right" Style="{StaticResource LinkButton}"
+                                            Click="AnalysisTypes_Click" VerticalAlignment="Center" ToolTip="{Binding AnalysisTypeDescription}"
+                                            AutomationProperties.HelpText="{Binding AnalysisTypeDescription}"/>
                                     <TextBlock Text="Analysis type" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <ListBox x:Name="AnalysisTypePicker" ItemsSource="{Binding AnalysisTypes}" SelectedItem="{Binding SelectedAnalysisType}"
                                          Style="{StaticResource ChoiceChips}" AutomationProperties.Name="Analysis type"/>
-                                <TextBlock Text="{Binding AnalysisTypeDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
-                                <TextBlock Text="{Binding UnavailableAnalysisTypes}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16" FontStyle="Italic" Margin="0,4,0,0"/>
-                                <CheckBox x:Name="AutoSummaryToggle" Content="Summarize automatically after scanning"
-                                          IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,10,0,2"/>
-                                <TextBlock Text="{Binding AutoSummaryDescription}" Style="{StaticResource Muted}" FontSize="11" LineHeight="16"/>
-                                <Border Height="1" Background="{DynamicResource BorderBrush}" Margin="0,10,0,0"/>
+                                <DockPanel>
+                                    <Button Content="Sharing info" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="Privacy_Click"
+                                            VerticalAlignment="Center" ToolTip="{Binding AutoSummaryDescription}" AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
+                                    <CheckBox x:Name="AutoSummaryToggle" Content="Auto-summary after scanning"
+                                              IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,2"
+                                              FontSize="12" ToolTip="{Binding AutoSummaryDescription}" ToolTipService.ShowOnDisabled="True"
+                                              AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
+                                </DockPanel>
                             </StackPanel>
                             <Border Grid.Row="1" x:Name="AiResponseCard" Background="{DynamicResource SurfaceBrush}"
                                     BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="3,0,0,0" CornerRadius="8" Padding="14,12">
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Top" Text="&#x2726;  AI response" Foreground="{DynamicResource LinkBrush}"
-                                           FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                                <TextBlock DockPanel.Dock="Top" Text="{Binding AnalysisCaption}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
-                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding AnalysisCaption}" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                                <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
-                                                    AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
-                            </DockPanel>
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" Text="&#x2726;  AI response" Foreground="{DynamicResource LinkBrush}"
+                                                   FontSize="12" FontWeight="SemiBold">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding AnalysisCaption}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding AnalysisCaption}" Margin="10,0,0,0" TextAlignment="Right" AutomationProperties.LiveSetting="Polite">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers><DataTrigger Binding="{Binding AnalysisCaption}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </DockPanel>
+                                    <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
+                                                        AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
+                                </DockPanel>
                             </Border>
-                            <StackPanel Grid.Row="2" Margin="0,10,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
-                                <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                                <TextBlock Text="Ask Copilot about this same scan" Style="{StaticResource Muted}" FontSize="11" Margin="0,0,0,8"/>
-                                <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Button Style="{StaticResource FollowUpChip}" Click="FollowUp_Click" AutomationProperties.Name="{Binding}"
-                                                    ToolTip="Ask Copilot this question about the same folder summary">
-                                                <DockPanel>
-                                                    <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="9" DockPanel.Dock="Right" VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"/>
-                                                    <TextBlock Text="&#xE8F2;" FontFamily="Segoe MDL2 Assets" FontSize="14" DockPanel.Dock="Left" VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource LinkBrush}" Margin="0,0,10,0"/>
-                                                    <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
-                                                </DockPanel>
-                                            </Button>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                            <StackPanel Grid.Row="2" Margin="0,6,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
+                                <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <ScrollViewer MaxHeight="116" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource FollowUpChip}" Click="FollowUp_Click" AutomationProperties.Name="{Binding}"
+                                                        ToolTip="Ask Copilot this question about the same folder summary">
+                                                    <DockPanel>
+                                                        <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="9" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"/>
+                                                        <TextBlock Text="&#xE8F2;" FontFamily="Segoe MDL2 Assets" FontSize="12" DockPanel.Dock="Left" VerticalAlignment="Center"
+                                                                   Foreground="{DynamicResource LinkBrush}" Margin="0,0,8,0"/>
+                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+                                                    </DockPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
                             </StackPanel>
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
                                 <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" FontSize="11" LineHeight="16" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
