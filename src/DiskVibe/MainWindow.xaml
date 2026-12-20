@@ -51,11 +51,16 @@
                     <TextBlock Text="{Binding ResultsTitle}" FontSize="14" FontWeight="SemiBold" MaxWidth="520" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                 </StackPanel>
             </StackPanel>
-            <ToggleButton x:Name="ThemeToggle" Grid.Column="1" Style="{StaticResource ThemeToggleStyle}" IsChecked="{Binding IsLightTheme}"
-                          Width="34" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True"
-                          ToolTip="{Binding ThemeAction}" AutomationProperties.Name="{Binding ThemeAction}">
-                <TextBlock Text="{Binding ThemeIcon}" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
-            </ToggleButton>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="UpdatesButton" Content="Updates" Click="Updates_Click" Margin="0,0,10,0"
+                        WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Check for updates or open GitHub releases"
+                        AutomationProperties.Name="Check for DiskVibe updates"/>
+                <ToggleButton x:Name="ThemeToggle" Style="{StaticResource ThemeToggleStyle}" IsChecked="{Binding IsLightTheme}"
+                              Width="34" Height="32" Margin="0,0,10,0" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True"
+                              ToolTip="{Binding ThemeAction}" AutomationProperties.Name="{Binding ThemeAction}">
+                    <TextBlock Text="{Binding ThemeIcon}" FontFamily="Segoe MDL2 Assets" FontSize="16"/>
+                </ToggleButton>
+            </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
                 <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}" Content="&#xE921;" Click="Minimize_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize"/>
                 <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}" Content="{Binding MaximizeGlyph}" Click="Maximize_Click"

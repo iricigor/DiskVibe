@@ -1064,6 +1064,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (Win32Exception ex) { Notice = $"Could not open your browser: {ex.Message}. Visit GitHub Docs and search for Copilot CLI setup."; }
     }
 
+    private void Updates_Click(object sender, RoutedEventArgs e) =>
+        new UpdatesWindow(!IsScanning && !IsAnalyzing && !_loadingComparison) { Owner = this }.ShowDialog();
+
     private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
 
     private void ActivityReport_Click(object sender, RoutedEventArgs e)

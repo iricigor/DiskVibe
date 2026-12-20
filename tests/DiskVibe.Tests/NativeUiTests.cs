@@ -92,6 +92,14 @@ public sealed class NativeUiTests
                     main.SelectedDrive = snapshot.Volume;
                     Assert.Equal(2, main.DriveView.Groups!.Count);
                     Assert.True(main.ShowDrives);
+                    var updatesButton = (Button)main.FindName("UpdatesButton");
+                    Assert.True(System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(updatesButton));
+                    Assert.Equal("Check for DiskVibe updates", System.Windows.Automation.AutomationProperties.GetName(updatesButton));
+                    var updates = new UpdatesWindow(canInstall: false);
+                    Assert.False(((Button)updates.FindName("InstallButton")).IsEnabled);
+                    Assert.Contains(ReleaseUpdates.CurrentVersion.ToString(), ((TextBlock)updates.FindName("VersionText")).Text);
+                    Assert.NotNull(FindButton((DependencyObject)updates.Content, "GitHub releases"));
+                    updates.Close();
                     Assert.True(refs.IsLowSpace);
                     Assert.Equal("14% free", refs.FreePercentText);
                     Assert.False(snapshot.Volume.IsLowSpace);
