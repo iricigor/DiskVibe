@@ -139,6 +139,25 @@ jobs:
           & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/O$out" /Ftouched packaging\DiskVibe.iss
           $touched = (Get-FileHash "$out\touched.exe").Hash
           "Recompile after changing only DiskVibe.exe's timestamp: $(if ($first -eq $touched) { 'identical' } else { 'different' })"
+      - name: Reproduce the published installer from the rebuilt executable
+        shell: pwsh
+        run: |
+          # The original release job extracted DiskVibe.exe at about 11:24:29-11:24:31 UTC (run 50618689877) and
+          # Inno Setup rounds stored file times down to 2 seconds, so only a few timestamps are plausible.
+          $iscc = "$env:RUNNER_TEMP\inno\ISCC.exe"
+          $published = (Get-FileHash artifacts\published\DiskVibe-Setup-win-x64.exe).Hash
+          $out = 'artifacts\determinism'
+          $match = $null
+          for ($second = 20; $second -le 36 -and -not $match; $second += 2) {
+            $stamp = [datetime]::new(2026, 12, 20, 11, 24, 0, [DateTimeKind]::Utc).AddSeconds($second)
+            (Get-Item artifacts\DiskVibe\DiskVibe.exe).LastWriteTimeUtc = $stamp
+            & $iscc /Q "/DAppVersion=$env:APP_VERSION" "/O$out" /Fcandidate packaging\DiskVibe.iss
+            $hash = (Get-FileHash "$out\candidate.exe").Hash
+            "$($stamp.ToString('o')): $($hash.ToLowerInvariant())"
+            if ($hash -eq $published) { $match = $stamp }
+          }
+          if ($match) { "RESULT: published installer reproduced byte-for-byte with DiskVibe.exe timestamp $($match.ToString('o'))" }
+          else { "RESULT: no candidate timestamp reproduced the published installer" }
       - name: Microsoft Defender scan (informational)
         continue-on-error: true
         shell: pwsh
