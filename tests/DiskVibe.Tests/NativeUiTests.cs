@@ -12,7 +12,6 @@ using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using DiskVibe.Core;
-using Microsoft.Copilot.Rpc;
 
 namespace DiskVibe.Tests;
 
@@ -868,23 +867,6 @@ public sealed class NativeUiTests
         Dispatcher.PushFrame(frame);
         if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
     }
-
-#pragma warning disable MCPSDK001
-    [Fact]
-    public async Task EvenAnUnexpectedToolPermissionRequestIsRejected()
-    {
-        var options = CopilotAnalysis.CreateReadOnlyOptions(Path.GetTempPath());
-        // The handler rejects requests independently of their contents.
-        var result = await options.Permissions.OnRequest!(null!, null!);
-        Assert.Equal(PermissionDecision.Reject("test").Kind, result.Kind);
-        Assert.Empty(options.Tools.AvailableTools!);
-        Assert.False(options.EnableConfigDiscovery);
-        Assert.True(options.Instructions.SkipCustomInstructions);
-        Assert.False(options.Extensions.Enabled);
-        Assert.False(options.Skills.Enabled);
-        Assert.Empty(options.Mcp.Servers!);
-    }
-#pragma warning restore MCPSDK001
 
     [Fact]
     public void CopilotCliComesFromTheConfiguredPathThenPathThenWinGet()

@@ -3,18 +3,12 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
-using Markdig;
-using Markdig.Syntax;
-using Markdig.Syntax.Inlines;
-using MdTable = Markdig.Extensions.Tables.Table;
-using MdTableRow = Markdig.Extensions.Tables.TableRow;
 using WpfBlock = System.Windows.Documents.Block;
 
 namespace DiskVibe;
 
 public sealed class MarkdownView : FlowDocumentScrollViewer
 {
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
     private long _revision;
 
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
@@ -62,45 +56,35 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
             IsHyphenationEnabled = false
         };
         document.SetResourceReference(FlowDocument.ForegroundProperty, "ForegroundBrush");
-        try
-        {
-            AppendBlocks(document.Blocks, Markdig.Markdown.Parse(markdown, Pipeline));
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
-        {
-            // Markdig rejects pathologically nested input; show the response verbatim instead of failing.
-            document.Blocks.Clear();
-            document.Blocks.Add(new Paragraph(new Run(markdown)) { Margin = new Thickness(0), LineHeight = 19 });
-        }
+        AppendBlocks(document.Blocks, MarkdownParser.Parse(markdown));
         return document;
     }
 
-    private static void AppendBlocks(BlockCollection target, ContainerBlock source)
+    private static void AppendBlocks(BlockCollection target, IEnumerable<MdBlock> source)
     {
         foreach (var block in source)
         {
             switch (block)
             {
-                case HeadingBlock heading:
-                    var title = Paragraph(heading.Inline);
+                case MdHeading heading:
+                    var title = Paragraph(heading.Inlines);
                     title.FontSize = heading.Level switch { 1 => 19, 2 => 15.5, _ => 14 };
                     title.FontWeight = FontWeights.SemiBold;
                     title.LineHeight = title.FontSize * 1.3;
                     title.Margin = new Thickness(0, target.Count == 0 ? 0 : 12, 0, 3);
                     target.Add(title);
                     break;
-                case ParagraphBlock paragraph:
-                    target.Add(Paragraph(paragraph.Inline));
+                case MdParagraph paragraph:
+                    target.Add(Paragraph(paragraph.Inlines));
                     break;
-                case ListBlock list:
+                case MdList list:
                     var bullets = new System.Windows.Documents.List
                     {
-                        MarkerStyle = list.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
+                        MarkerStyle = list.Ordered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
                         Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(18, 0, 0, 0), MarkerOffset = 6
                     };
-                    if (list.IsOrdered && int.TryParse(list.OrderedStart, out int start) && start > 0)
-                        bullets.StartIndex = start;
-                    foreach (var item in list.OfType<ListItemBlock>())
+                    if (list.Ordered && list.Start > 0) bullets.StartIndex = list.Start;
+                    foreach (var item in list.Items)
                     {
                         var listItem = new ListItem { Margin = new Thickness(0, 0, 0, 3) };
                         AppendBlocks(listItem.Blocks, item);
@@ -110,8 +94,8 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     }
                     target.Add(bullets);
                     break;
-                case CodeBlock code:
-                    var codeParagraph = new Paragraph(new Run(code.Lines.ToString()))
+                case MdCode code:
+                    var codeParagraph = new Paragraph(new Run(code.Text))
                     {
                         FontFamily = new FontFamily("Consolas"), FontSize = 12,
                         Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 6), LineHeight = 17
@@ -123,73 +107,61 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                 case MdTable table:
                     target.Add(RenderTable(table));
                     break;
-                case QuoteBlock quote:
+                case MdQuote quote:
                     var section = new Section { Margin = new Thickness(10, 0, 0, 6) };
                     section.SetResourceReference(TextElement.ForegroundProperty, "MutedBrush");
-                    AppendBlocks(section.Blocks, quote);
+                    AppendBlocks(section.Blocks, quote.Blocks);
                     target.Add(section);
                     break;
-                case ThematicBreakBlock:
+                case MdRule:
                     var rule = new Paragraph { BorderThickness = new Thickness(0, 0, 0, 1), Margin = new Thickness(0, 2, 0, 8) };
                     rule.SetResourceReference(WpfBlock.BorderBrushProperty, "BorderBrush");
                     target.Add(rule);
                     break;
-                case HtmlBlock html:
-                    // Treat all model output as text. Never interpret HTML or load its referenced assets.
-                    target.Add(new Paragraph(new Run(html.Lines.ToString())) { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 });
-                    break;
-                case ContainerBlock container:
-                    AppendBlocks(target, container);
+                case MdRawText raw:
+                    // HTML and over-nested input stay verbatim text. Never interpret HTML or load its referenced assets.
+                    target.Add(new Paragraph(new Run(raw.Text)) { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 });
                     break;
             }
         }
     }
 
-    private static Paragraph Paragraph(ContainerInline? source)
+    private static Paragraph Paragraph(IEnumerable<MdInline> source)
     {
         var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 };
-        if (source is not null) AppendInlines(paragraph.Inlines, source);
+        AppendInlines(paragraph.Inlines, source);
         return paragraph;
     }
 
-    private static void AppendInlines(InlineCollection target, ContainerInline source)
+    private static void AppendInlines(InlineCollection target, IEnumerable<MdInline> source)
     {
         foreach (var inline in source)
         {
             switch (inline)
             {
-                case LiteralInline literal:
-                    target.Add(new Run(literal.Content.ToString()));
+                case MdText text:
+                    target.Add(new Run(text.Text));
                     break;
-                case CodeInline code:
-                    var codeRun = new Run(code.Content) { FontFamily = new FontFamily("Consolas"), FontSize = 12 };
+                case MdCodeSpan code:
+                    var codeRun = new Run(code.Text) { FontFamily = new FontFamily("Consolas"), FontSize = 12 };
                     codeRun.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
                     target.Add(codeRun);
                     break;
-                case EmphasisInline emphasis:
+                case MdEmphasis emphasis:
                     var span = new Span();
-                    if (emphasis.DelimiterCount >= 2) span.FontWeight = FontWeights.SemiBold;
-                    if (emphasis.DelimiterCount is 1 or 3) span.FontStyle = FontStyles.Italic;
-                    AppendInlines(span.Inlines, emphasis);
+                    if (emphasis.Strong) span.FontWeight = FontWeights.SemiBold;
+                    else span.FontStyle = FontStyles.Italic;
+                    AppendInlines(span.Inlines, emphasis.Children);
                     target.Add(span);
                     break;
-                case LineBreakInline line:
-                    target.Add(line.IsHard ? new LineBreak() : new Run(" "));
+                case MdBreak line:
+                    target.Add(line.Hard ? new LineBreak() : new Run(" "));
                     break;
-                case LinkInline link:
+                case MdLabel label:
                     // Links and image alt text remain selectable text, never live URIs or images.
-                    var label = new Span();
-                    AppendInlines(label.Inlines, link);
-                    target.Add(label);
-                    break;
-                case AutolinkInline link:
-                    target.Add(new Run(link.Url));
-                    break;
-                case HtmlInline html:
-                    target.Add(new Run(html.Tag));
-                    break;
-                case ContainerInline container:
-                    AppendInlines(target, container);
+                    var labelSpan = new Span();
+                    AppendInlines(labelSpan.Inlines, label.Children);
+                    target.Add(labelSpan);
                     break;
             }
         }
@@ -199,22 +171,22 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
     {
         var table = new System.Windows.Documents.Table { CellSpacing = 0, Margin = new Thickness(0, 0, 0, 16), FontSize = 12 };
         var group = new TableRowGroup();
-        foreach (var row in source.OfType<MdTableRow>())
+        for (int r = 0; r < source.Rows.Count; r++)
         {
             var result = new System.Windows.Documents.TableRow();
-            foreach (var cell in row.OfType<Markdig.Extensions.Tables.TableCell>())
+            foreach (var cell in source.Rows[r])
             {
                 var resultCell = new System.Windows.Documents.TableCell
                 {
                     Padding = new Thickness(6), BorderThickness = new Thickness(0, 0, 0, 1)
                 };
                 resultCell.SetResourceReference(System.Windows.Documents.TableCell.BorderBrushProperty, "BorderBrush");
-                if (row.IsHeader)
+                if (r == 0)
                 {
                     resultCell.FontWeight = FontWeights.SemiBold;
                     resultCell.SetResourceReference(TextElement.BackgroundProperty, "CodeBackgroundBrush");
                 }
-                AppendBlocks(resultCell.Blocks, cell);
+                resultCell.Blocks.Add(Paragraph(cell));
                 result.Cells.Add(resultCell);
             }
             group.Rows.Add(result);

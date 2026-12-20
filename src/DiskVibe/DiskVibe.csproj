@@ -8,8 +8,6 @@
     <UseWPF>true</UseWPF>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <ApplicationIcon>Assets\DiskVibe.ico</ApplicationIcon>
-    <!-- Copilot summaries use the user's installed GitHub Copilot CLI over stdio, so no runtime is downloaded or bundled. -->
-    <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
   </PropertyGroup>
 
   <!-- A self-contained publish is one compressed DiskVibe.exe; .NET unpacks its native WPF libraries on first launch. -->
@@ -28,8 +26,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DiskVibe.Core\DiskVibe.Core.csproj" />
-    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.16" />
-    <PackageReference Include="Markdig" Version="1.6.0" />
   </ItemGroup>
 
 </Project>

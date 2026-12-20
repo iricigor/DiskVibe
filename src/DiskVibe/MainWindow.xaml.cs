@@ -963,7 +963,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             AnalysisStatus = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or TimeoutException
-            or System.ComponentModel.Win32Exception or Microsoft.Copilot.RemoteRpcException
+            or System.ComponentModel.Win32Exception or CopilotRpcException
             or UnauthorizedAccessException or System.Text.Json.JsonException or AggregateException)
         {
             AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";

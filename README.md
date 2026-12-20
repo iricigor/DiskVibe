@@ -23,11 +23,12 @@ To produce the self-contained single-file app, which runs without a separately i
 dotnet publish .\src\DiskVibe\DiskVibe.csproj -c Release -r win-x64 --self-contained true -o .\artifacts\DiskVibe
 ```
 
-The output is one compressed `DiskVibe.exe` of about 70 MiB, almost all of it .NET and WPF: DiskVibe bundles
-no Copilot runtime. On first launch, .NET unpacks a few native WPF libraries to a per-user temporary folder,
-so that start is slightly slower.
-AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through
-Microsoft.Copilot.SDK 2.0.16 (runtime protocol 4; verified with Copilot CLI 1.0.128). If a CLI update
+The output is one compressed `DiskVibe.exe` of about 63 MiB, almost all of it .NET and WPF: DiskVibe bundles
+no Copilot runtime and no third-party NuGet packages. On first launch, .NET unpacks a few native WPF libraries to
+a per-user temporary folder, so that start is slightly slower.
+AI summaries use the GitHub Copilot CLI already installed and signed in on the PC, over stdio, through a small
+in-repo JSON-RPC client (runtime protocol 4; verified with Copilot CLI 1.0.128). AI responses are formatted by a
+small in-repo Markdown parser rather than a Markdown package. If a CLI update
 changes the protocol, DiskVibe explains that the CLI and DiskVibe must be updated together and sends nothing.
 
 ### Release pipeline
@@ -370,7 +371,7 @@ and sizes remain visible. Automatic summaries always mask profiles and exclude t
 For manual requests, review the entire preview before confirming. Changing a privacy control
 regenerates the preview; confirming freezes that exact version.
 
-Copilot runs in the SDK's empty mode with no tools. Configuration/instruction discovery,
+Copilot runs in an empty session with no tools. Configuration/instruction discovery,
 skills, hooks, host Git operations, MCP apps, extensions, image generation, tool search, schedules,
 memory and session telemetry are disabled. Because the CLI updates independently of DiskVibe, each session
 confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
@@ -406,7 +407,8 @@ selected-folder bounds, unavailable types), automatic summaries following the se
 native consent confirmation/cancellation, automatic summary opt-out/cancellation,
 one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
 flags, drive-type icons and badges, storage classification (including hypervisor virtual disks), two-level map
-click targets, live theme switching, permission rejection and Copilot CLI discovery order.
+click targets, live theme switching, Copilot CLI discovery order and, against a scripted stand-in for the CLI's stdio
+protocol, the read-only session request, permission rejection, refusal of CLI requests, tool and protocol checks.
 History tests cover saved scans surviving a new store instance without file names, largest-folder pruning and
 its ancestor closure, retention, deletion and the persisted save switch, damaged history files, comparison kinds
 with per-level change totals that add up exactly, unreadable folders reported as unknown rather than new or
@@ -426,5 +428,5 @@ Projects:
 - `src\DiskVibe.Core`: scanner, analysis types, scan history and comparisons, immutable approved-message contract,
   overlap/redaction logic, disk activity sampling and scan activity reports.
 - `src\DiskVibe`: WPF UI, consent dialog, scan history window, weighted interactive map, disk activity monitor,
-  Copilot SDK adapter.
+  Copilot CLI stdio client and Markdown parser.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.
