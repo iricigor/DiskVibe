@@ -624,7 +624,6 @@ public sealed class NativeUiTests
         Assert.Equal(0, ((Grid)main.FindName("WindowRoot")).Margin.Left);
     }
 
-    // SystemCommands posts WM_SYSCOMMAND; let the message loop process it.
     private static void VerifyInsightsLayout(MainWindow main)
     {
         PumpMessages();
@@ -635,26 +634,43 @@ public sealed class NativeUiTests
         var pane = (Border)main.FindName("InsightsPane");
         var response = (Border)main.FindName("AiResponseCard");
         var questions = (ItemsControl)main.FindName("FollowUpList");
-        var content = (UIElement)main.Content;
-        foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800) })
+        var content = (FrameworkElement)main.Content;
+        double previousWidth = content.Width;
+        double previousHeight = content.Height;
+        try
         {
-            content.Measure(size);
-            content.Arrange(new Rect(size));
-            content.UpdateLayout();
-            Assert.True(response.ActualHeight >= pane.ActualHeight * .5,
-                $"Response occupies {response.ActualHeight} of {pane.ActualHeight} at {size}.");
-            var followUp = Assert.Single(VisualDescendants(questions).OfType<Button>(),
-                button => Equals(button.DataContext, main.FollowUps[0]));
-            Assert.Equal(11, followUp.FontSize);
-            Assert.True(followUp.ActualHeight >= 24);
-            var responseBottom = response.TranslatePoint(new Point(0, response.ActualHeight), pane).Y;
-            var questionsTop = questions.TranslatePoint(new Point(), pane).Y;
-            Assert.True(questionsTop >= responseBottom, "Follow-ups must not cover the response.");
+            foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800) })
+            {
+                // A hidden Window can re-layout its content to the runner's desktop size during UpdateLayout.
+                content.Width = size.Width;
+                content.Height = size.Height;
+                content.Measure(size);
+                content.Arrange(new Rect(size));
+                content.UpdateLayout();
+                Assert.Equal(size.Width, content.ActualWidth);
+                Assert.Equal(size.Height, content.ActualHeight);
+                Assert.True(response.ActualHeight >= pane.ActualHeight * .5,
+                    $"Response occupies {response.ActualHeight} of {pane.ActualHeight} at {size}; rows: " +
+                    string.Join(", ", ((Grid)pane.Child).RowDefinitions.Select(row => row.ActualHeight)));
+                var followUp = Assert.Single(VisualDescendants(questions).OfType<Button>(),
+                    button => Equals(button.DataContext, main.FollowUps[0]));
+                Assert.Equal(11, followUp.FontSize);
+                Assert.True(followUp.ActualHeight >= 24);
+                var responseBottom = response.TranslatePoint(new Point(0, response.ActualHeight), pane).Y;
+                var questionsTop = questions.TranslatePoint(new Point(), pane).Y;
+                Assert.True(questionsTop >= responseBottom, "Follow-ups must not cover the response.");
+            }
+        }
+        finally
+        {
+            content.Width = previousWidth;
+            content.Height = previousHeight;
         }
     }
 
     private static void PumpMessages() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
+    // SystemCommands posts WM_SYSCOMMAND; let the message loop process it.
     [DllImport("user32.dll")]
     private static extern nint SendMessage(nint hwnd, int msg, nint wParam, nint lParam);
 
