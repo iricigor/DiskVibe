@@ -1,3 +1,7 @@
+#if Ver < EncodeVer(6,7,4)
+  #error Inno Setup 6.7.4 or later is required
+#endif
+
 #ifndef AppVersion
   #error AppVersion must be supplied by the release pipeline.
 #endif
@@ -20,7 +24,7 @@ SetupIconFile=..\src\DiskVibe\Assets\DiskVibe.ico
 UninstallDisplayIcon={app}\DiskVibe.exe
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
 CloseApplications=yes
 
 [Tasks]
