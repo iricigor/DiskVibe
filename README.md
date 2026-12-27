@@ -131,11 +131,22 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    space. Long status text is kept to one line; hover it for the full message.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or question runs at a time. Answers use compact native formatting in a resizable pane.
+   After the first answer, automatic sharing obtains the other whole-scan insights sequentially in the
+   background. These answers are cached for the current scan and displayed only when you select their type.
+   Background requests do not replace the answer you are reading. Follow-ups use the displayed answer's
+   own payload and conversation; a manual request or follow-up stops background work before sending.
+   **Cancel**, turning automatic sharing off, starting another scan, or closing DiskVibe stops remaining
+   requests. Each background request uses profile masking, excludes the drive root, and shares at most
+   100 folders. Answers are not reused across scans.
 9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
    or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
    with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
    hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
    These explanations stay out of the reading area so the answer receives most of the pane's height.
+   Clicking a type displays its own cached answer and follow-up questions, or waits for its background
+   request. With automatic sharing off, a missing answer requires **Review & summarize** confirmation.
+   **Selected folder** is generated on demand for the folder open below the scan root, not for every folder;
+   navigating to another folder never displays the previous folder's answer.
    Every type is read-only advice; DiskVibe never deletes or changes files.
 
    | Type | Examines | Limits |
@@ -143,7 +154,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
    | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
    | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, each with a safe manual step. | Matched by folder name and location only; contents, ages and types are not checked, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed locations (such as Windows Update downloads) are matched. |
-   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root, so it runs only from **Review & summarize**; while it is selected, automatic summaries use Largest folders. |
+   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root; selecting it generates an answer when automatic sharing is enabled, otherwise use **Review & summarize**. After scanning at the root, automatic summaries start with Largest folders. |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
@@ -305,6 +316,10 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   folders. A folder missing from the saved scan is *new* when its nearest recorded ancestor kept all of its
   subfolders; otherwise its earlier size is shown as an upper bound such as `≤ 12 MiB` and its change as a range.
   *Removed* means this scan did not find the folder: it was deleted, renamed or moved, or is now skipped.
+- For a quick result, the biggest-changes summary checks all saved folders plus the 100 largest current folders
+  not recorded before, rather than calculating changes for every small new folder. The comparison bar and
+  Copilot preview disclose this limit when it applies. Smaller folders still show their individual changes
+  when you browse them; totals always cover the whole scan.
 - When a Standard scan could not fully list a folder (for example because access was denied), DiskVibe does not
   guess what is beneath it: folders there show an *unknown* earlier size, or are listed as *not found* rather than
   removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked

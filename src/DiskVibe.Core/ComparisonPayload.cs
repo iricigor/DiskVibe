@@ -75,6 +75,7 @@ public static class ComparisonPayloadBuilder
                 fileCount = SizeChange.FormatCount(comparison.FileCountChange, invariant)
             },
             warnings = comparison.Warnings,
+            selectionNote = comparison.SelectionNote,
             overlapWarning = "Nested folder changes overlap: a folder's change already includes every change inside it. Never add a folder's change to the folder it is includedIn.",
             profileNamesMasked = maskProfiles,
             folders = changes.Select(change => new

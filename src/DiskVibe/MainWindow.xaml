@@ -572,7 +572,7 @@
                                     <Button Grid.Column="1" Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}"
                                             Style="{StaticResource LinkButton}" Padding="0" Margin="8,0,0,0"
                                             ToolTip="{Binding ReviewHint}" ToolTipService.ShowOnDisabled="True"/>
-                                    <Button Grid.Column="2" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}"
+                                    <Button Grid.Column="2" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding CanCancelAnalysis}"
                                             Style="{StaticResource LinkButton}" Padding="0" Margin="8,0,0,0"/>
                                 </Grid>
                             </StackPanel>
