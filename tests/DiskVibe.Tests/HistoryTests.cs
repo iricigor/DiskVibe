@@ -53,6 +53,84 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void ManyNewBranchesCompareWithinTwoSeconds()
+    {
+        var store = new ScanHistoryStore(HistoryFolder);
+        var saved = store.Save(Tree(@"Q:\", []))!;
+        var root = new FolderEntry(@"Q:\", null) { RecursiveBytes = 600_000 };
+        var folders = new List<FolderEntry> { root };
+        for (int i = 0; i < 300_000; i++)
+        {
+            var parent = new FolderEntry($@"Q:\new-{i:000000}", root) { RecursiveBytes = 2 };
+            folders.Add(parent);
+            folders.Add(new FolderEntry(parent.Path + @"\child", parent) { RecursiveBytes = 1 });
+        }
+        var current = new ScanSnapshot(Drive, @"Q:\", Standard, DateTimeOffset.Now, TimeSpan.Zero, folders, 0, 0, []);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var comparison = ScanComparison.Create(current, store.Load(saved));
+        timer.Stop();
+
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"Loading and comparing 600,000 new folders took {timer.Elapsed.TotalSeconds:0.00}s.");
+        Assert.Equal(600_000, comparison.MeasuredChange);
+        Assert.Equal(100, comparison.LargestChanges.Count);
+        Assert.NotNull(comparison.SelectionNote);
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(folders[^1]).Kind);
+    }
+
+    [Fact]
+    public void QuickSummaryBoundsNewFoldersButKeepsIndividualChangesAndSavedRemovals()
+    {
+        var before = Tree(@"Q:\", [("kept", 10), ("removed", 500)]);
+        var after = Tree(@"Q:\", Enumerable.Range(0, 150).Select(i => ($"new-{i:000}", 1_000L + i))
+            .Append(("kept", 10L)).ToArray());
+        var store = new ScanHistoryStore(HistoryFolder);
+        var baseline = store.Load(store.Save(before)!);
+        var comparison = ScanComparison.Create(after, baseline, largestChanges: 200);
+
+        Assert.Equal(101, comparison.LargestChanges.Count);
+        Assert.Contains(comparison.LargestChanges, c => c.Path == @"Q:\removed" && c.Kind == FolderChangeKind.Removed);
+        Assert.DoesNotContain(comparison.LargestChanges, c => c.Path == @"Q:\new-049");
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(Folder(after, "new-049")).Kind);
+        Assert.Equal(FolderChangeKind.Unchanged, comparison.ChangeOf(Folder(after, "kept")).Kind);
+        Assert.Equal(after.Root.RecursiveBytes - before.Root.RecursiveBytes, comparison.MeasuredChange);
+        Assert.Contains("100 largest current folders", comparison.SelectionNote);
+        using var payload = JsonDocument.Parse(ComparisonPayloadBuilder.Build(comparison, false).SnapshotJson);
+        Assert.Equal(comparison.SelectionNote, payload.RootElement.GetProperty("selectionNote").GetString());
+
+        var reversed = ScanComparison.Create(after with { Folders = after.Folders.Reverse().ToArray() }, baseline, largestChanges: 200);
+        Assert.Equal(comparison.LargestChanges, reversed.LargestChanges);
+    }
+
+    [Fact]
+    public void QuickSummaryBreaksEqualSizeCandidateTiesByPath()
+    {
+        var before = Tree(@"Q:\", []);
+        var after = Tree(@"Q:\", Enumerable.Range(0, 150).Reverse().Select(i => ($"new-{i:000}", 1L)).ToArray());
+        var store = new ScanHistoryStore(HistoryFolder);
+        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
+
+        Assert.Equal(Enumerable.Range(0, 100).Select(i => $@"Q:\new-{i:000}"), comparison.LargestChanges.Select(c => c.Path));
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(Folder(after, "new-149")).Kind);
+        Assert.NotNull(comparison.SelectionNote);
+    }
+
+    [Fact]
+    public void MissingDescendantsUseTheirNearestSharedAncestorsListingStatus()
+    {
+        var before = Tree(@"Q:\", [(@"missing\child\leaf", 40), (@"unreadable\child\leaf", 80)]);
+        var after = Tree(@"Q:\", [("unreadable", 0)], unreadable: ["unreadable"]);
+        var store = new ScanHistoryStore(HistoryFolder);
+        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
+
+        Assert.Contains(comparison.LargestChanges, c => c.Path == @"Q:\missing\child\leaf"
+            && c.Kind == FolderChangeKind.Removed && !c.Incomplete);
+        Assert.DoesNotContain(comparison.LargestChanges, c => c.Path == @"Q:\unreadable\child\leaf");
+        var unknown = Assert.Single(comparison.MissingChildren(Folder(after, "unreadable")));
+        Assert.Equal(FolderChangeKind.NotFound, unknown.Kind);
+        Assert.True(unknown.Incomplete);
+    }
+
+    [Fact]
     public async Task CompletedScansSurviveARestartWithoutFileNames()
     {
         var data = Directory.CreateDirectory(Path.Combine(_root, "Data")).FullName;

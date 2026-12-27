@@ -95,11 +95,13 @@ public static class SizeChange
 public sealed class ScanComparison
 {
     public const int DefaultLargestChanges = 100;
+    public const int NewFolderCandidateLimit = 100;
     private readonly SavedScan _baseline;
     private readonly Dictionary<FolderEntry, int> _matched = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FolderEntry, int> _anchors = new(ReferenceEqualityComparer.Instance);
     private readonly FolderEntry?[] _currentOf;
     private readonly List<int>?[] _childrenOf;
+    private readonly int[] _nearestCurrent;
 
     private ScanComparison(ScanSnapshot current, SavedScan baseline)
     {
@@ -107,6 +109,7 @@ public sealed class ScanComparison
         _baseline = baseline;
         _currentOf = new FolderEntry?[baseline.Folders.Count];
         _childrenOf = new List<int>?[baseline.Folders.Count];
+        _nearestCurrent = new int[baseline.Folders.Count];
         for (int i = 1; i < baseline.Folders.Count; i++) (_childrenOf[baseline.Folders[i].Parent] ??= []).Add(i);
         Warnings = FindWarnings();
         var info = baseline.Info;
@@ -130,7 +133,9 @@ public sealed class ScanComparison
     public IReadOnlyList<string> Warnings { get; }
     /// <summary>Explains bounded earlier sizes when the saved scan kept only its largest folders.</summary>
     public string? RecordingNote { get; }
-    /// <summary>The folders whose size changed most, excluding the scan root, largest first.</summary>
+    /// <summary>Explains the bounded search for changes in folders absent from the saved scan.</summary>
+    public string? SelectionNote { get; private set; }
+    /// <summary>The largest changes among recorded folders and the largest current unrecorded folders, excluding the root.</summary>
     public IReadOnlyList<FolderChange> LargestChanges { get; private set; } = [];
 
     /// <exception cref="ArgumentException">The saved scan covers another scope.</exception>
@@ -144,14 +149,34 @@ public sealed class ScanComparison
         var byPath = new Dictionary<string, int>(baseline.Folders.Count, StringComparer.OrdinalIgnoreCase);
         for (int i = 1; i < baseline.Folders.Count; i++) byPath.TryAdd(baseline.Folders[i].Path, i);
         comparison.Match(current.Root, 0);
+        var order = Comparer<FolderEntry>.Create((a, b) => a.RecursiveBytes != b.RecursiveBytes
+            ? a.RecursiveBytes.CompareTo(b.RecursiveBytes) : StringComparer.OrdinalIgnoreCase.Compare(b.Path, a.Path));
+        var candidates = new PriorityQueue<FolderEntry, FolderEntry>(order);
+        int unrecorded = 0;
         int visited = 0;
         foreach (var folder in current.Folders)
         {
             if ((++visited & 0xFFFF) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (folder.Parent is not null && byPath.TryGetValue(MatchKey(folder.Path), out int index) && comparison._currentOf[index] is null)
                 comparison.Match(folder, index);
+            else if (largestChanges > 0 && folder.Parent is not null && folder.RecursiveBytes > 0)
+            {
+                unrecorded++;
+                if (candidates.Count < NewFolderCandidateLimit) candidates.Enqueue(folder, folder);
+                else if (order.Compare(folder, candidates.Peek()) > 0) candidates.EnqueueDequeue(folder, folder);
+            }
         }
-        comparison.LargestChanges = comparison.FindLargest(largestChanges, cancellationToken);
+        // Saved parents precede their children; resolve missing subtrees once instead of walking each ancestor chain.
+        for (int i = 1; i < baseline.Folders.Count; i++)
+        {
+            if ((i & 0x3FF) == 0) cancellationToken.ThrowIfCancellationRequested();
+            comparison._nearestCurrent[i] = comparison._currentOf[i] is not null ? i
+                : comparison._nearestCurrent[baseline.Folders[i].Parent];
+        }
+        if (unrecorded > NewFolderCandidateLimit)
+            comparison.SelectionNote = $"Quick comparison checks all saved folders and the {NewFolderCandidateLimit} largest current folders not recorded before. Smaller unrecorded folders are omitted from the biggest-changes summary; browse them to see their individual changes.";
+        comparison.LargestChanges = comparison.FindLargest(largestChanges,
+            candidates.UnorderedItems.Select(item => item.Element), cancellationToken);
         return comparison;
     }
 
@@ -221,9 +246,7 @@ public sealed class ScanComparison
     private FolderChange Missing(int index)
     {
         var folder = _baseline.Folders[index];
-        int shared = folder.Parent;
-        // The roots always match, so this ends at the nearest folder both scans contain.
-        while (_currentOf[shared] is null) shared = _baseline.Folders[shared].Parent;
+        int shared = _nearestCurrent[folder.Parent];
         bool unreadable = _currentOf[shared]!.ListingIncomplete;
         return new(folder.Path, unreadable ? FolderChangeKind.NotFound : FolderChangeKind.Removed, folder.RecursiveBytes, 0)
         {
@@ -231,7 +254,7 @@ public sealed class ScanComparison
         };
     }
 
-    private List<FolderChange> FindLargest(int count, CancellationToken ct)
+    private List<FolderChange> FindLargest(int count, IEnumerable<FolderEntry> candidates, CancellationToken ct)
     {
         if (count <= 0) return [];
         // Ties prefer shorter-sorting paths, so the selection is deterministic.
@@ -244,14 +267,14 @@ public sealed class ScanComparison
             if (smallestFirst.Count < count) smallestFirst.Enqueue(change, change);
             else if (order.Compare(change, smallestFirst.Peek()) > 0) smallestFirst.EnqueueDequeue(change, change);
         }
-        for (int i = 1; i < _baseline.Folders.Count; i++) Offer(_currentOf[i] is { } folder ? ChangeOf(folder) : Missing(i));
-        int visited = 0;
-        foreach (var folder in Current.Folders)
+        for (int i = 1; i < _baseline.Folders.Count; i++)
         {
-            if ((++visited & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
-            if (folder.Parent is null || _matched.ContainsKey(folder)) continue;
-            // A folder that was not recorded can have changed by at most its current size.
-            if (smallestFirst.Count == count && folder.RecursiveBytes < smallestFirst.Peek().Significance) continue;
+            if ((i & 0x3FF) == 0) ct.ThrowIfCancellationRequested();
+            Offer(_currentOf[i] is { } folder ? ChangeOf(folder) : Missing(i));
+        }
+        foreach (var folder in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
             Offer(ChangeOf(folder));
         }
         var largest = new List<FolderChange>(smallestFirst.Count);

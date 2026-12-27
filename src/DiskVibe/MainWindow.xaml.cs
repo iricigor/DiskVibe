@@ -660,7 +660,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             HistoryText = $"Compared with the scan from {baseline.CapturedAt.LocalDateTime:g}: "
                 + $"{ByteSize.Format(baseline.MeasuredBytes)} → {ByteSize.Format(snapshot.Root.RecursiveBytes)} found ({SizeChange.Format(comparison.MeasuredChange)}), "
                 + $"{files}, used space {SizeChange.Format(comparison.UsedChange)}.";
-            ComparisonDetail = string.Join("\n", new[] { FolderChangeText(comparison), comparison.RecordingNote }.Where(text => !string.IsNullOrEmpty(text)));
+            ComparisonDetail = string.Join("\n", new[] { FolderChangeText(comparison), comparison.RecordingNote, comparison.SelectionNote }.Where(text => !string.IsNullOrEmpty(text)));
             return;
         }
         ComparisonDetail = "";
