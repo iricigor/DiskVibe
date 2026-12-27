@@ -12,7 +12,7 @@ public partial class ConsentWindow : Window
 
     public ConsentWindow(ScanSnapshot snapshot) : this(snapshot, AnalysisKind.LargestFolders) { }
 
-    /// <summary>Previews the message of an analysis type. Selected folder needs the <paramref name="folder"/> it examines.</summary>
+    /// <summary>Previews the message of an analysis type. <see cref="AnalysisKind.SelectedFolder"/> needs the <paramref name="folder"/> it examines.</summary>
     public ConsentWindow(ScanSnapshot snapshot, AnalysisKind kind, FolderEntry? folder = null, string? question = null)
         : this(snapshot, AnalysisType.Get(kind), folder, question) { }
 
@@ -26,7 +26,7 @@ public partial class ConsentWindow : Window
             var basis = AnalysisPayloadBuilder.Build(snapshot, type.Kind, mask, includeRoot, folder);
             return question is null ? basis : AnalysisPayloadBuilder.FollowUp(basis, "", question);
         },
-        // Only the Largest folders list can include the scan root itself.
+        // Only the list of largest folders can include the scan root itself.
         offerRoot: type.Kind == AnalysisKind.LargestFolders)
     { }
 
@@ -35,7 +35,7 @@ public partial class ConsentWindow : Window
         $"Drive: {comparison.Current.Volume.Root}  |  Scope: {comparison.Current.Scope}\n" +
         $"Saved scan: {comparison.Baseline.CapturedAt.LocalDateTime:g}  |  {comparison.Baseline.Method}\n" +
         $"This scan: {comparison.Current.CapturedAt.LocalDateTime:g}  |  {comparison.Current.Method}",
-        "Analysis: Changes since the saved scan",
+        "Analysis: What changed since the saved scan",
         $"Up to {ScanComparison.DefaultLargestChanges} folders with the largest size changes between the two scans, both scans' totals, and any warnings about comparing them. " +
         $"The summary checks all saved folders and up to {ScanComparison.NewFolderCandidateLimit} largest current folders not recorded before. " +
         NotSent,

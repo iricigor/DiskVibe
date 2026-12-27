@@ -477,33 +477,33 @@
                                 </RowDefinition>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
-                            <StackPanel Margin="0,0,0,10">
-                                <DockPanel>
-                                    <Button Content="Setup &amp; sign-in help" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="CopilotHelp_Click" VerticalAlignment="Center"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,10,0" VerticalAlignment="Center"
-                                                ToolTip="AI-generated guidance. Review before acting.">
-                                            <TextBlock Text="&#x2726; AI" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentForegroundBrush}"/>
-                                        </Border>
-                                        <TextBlock Text="Copilot insights" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </DockPanel>
-                                <DockPanel Margin="0,8,0,4">
-                                    <Button x:Name="AnalysisTypeHelp" Content="About analysis types…" DockPanel.Dock="Right" Style="{StaticResource LinkButton}"
-                                            Click="AnalysisTypes_Click" VerticalAlignment="Center" ToolTip="{Binding AnalysisTypeDescription}"
-                                            AutomationProperties.HelpText="{Binding AnalysisTypeDescription}"/>
-                                    <TextBlock Text="Analysis type" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <ListBox x:Name="AnalysisTypePicker" ItemsSource="{Binding AnalysisTypes}" SelectedItem="{Binding SelectedAnalysisType}"
-                                         Style="{StaticResource ChoiceChips}" AutomationProperties.Name="Analysis type"/>
-                                <DockPanel>
-                                    <Button Content="Sharing info" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="Privacy_Click"
-                                            VerticalAlignment="Center" ToolTip="{Binding AutoSummaryDescription}" AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
-                                    <CheckBox x:Name="AutoSummaryToggle" Content="Auto-summary after scanning"
-                                              IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,2"
+                            <StackPanel Margin="0,0,0,4">
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button x:Name="InsightsMenuButton" DockPanel.Dock="Right" Style="{StaticResource BreadcrumbButton}" Padding="6,5" Margin="4,0,-6,0"
+                                            Click="InsightsMenu_Click" VerticalAlignment="Center" AutomationProperties.Name="More about Copilot insights"
+                                            ToolTip="What each analysis does, what is shared, and Copilot setup">
+                                        <Button.ContextMenu>
+                                            <ContextMenu Style="{StaticResource DropDownMenu}" Placement="Bottom">
+                                                <MenuItem Header="What each analysis does" Click="AnalysisTypes_Click"/>
+                                                <MenuItem Header="What is shared with Copilot" Click="Privacy_Click"/>
+                                                <MenuItem Header="Copilot setup &amp; sign-in help" Click="CopilotHelp_Click"/>
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                        <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="14"/>
+                                    </Button>
+                                    <CheckBox x:Name="AutoSummaryToggle" DockPanel.Dock="Right" Content="Auto-summary" VerticalAlignment="Center"
+                                              IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="8,0,0,0"
                                               FontSize="12" ToolTip="{Binding AutoSummaryDescription}" ToolTipService.ShowOnDisabled="True"
                                               AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
+                                    <Border Background="{DynamicResource AccentBrush}" CornerRadius="6" Padding="7,3" Margin="0,0,8,0" VerticalAlignment="Center"
+                                            ToolTip="AI-generated guidance. Review before acting.">
+                                        <TextBlock Text="&#x2726; AI" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentForegroundBrush}"/>
+                                    </Border>
+                                    <TextBlock Text="Copilot insights" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
+                                <ListBox x:Name="AnalysisTypePicker" ItemsSource="{Binding AnalysisTypes}" SelectedItem="{Binding SelectedAnalysisType}"
+                                         Style="{StaticResource ChoiceChips}" AutomationProperties.Name="What Copilot should answer"
+                                         AutomationProperties.HelpText="{Binding AnalysisTypeDescription}"/>
                             </StackPanel>
                             <Border Grid.Row="1" x:Name="AiResponseCard" Background="{DynamicResource SurfaceBrush}"
                                     BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="3,0,0,0" CornerRadius="8" Padding="14,12">
@@ -526,6 +526,9 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </DockPanel>
+                                    <Button x:Name="CopilotSetupButton" DockPanel.Dock="Bottom" Content="Copilot setup &amp; sign-in help" Style="{StaticResource LinkButton}"
+                                            Click="CopilotHelp_Click" HorizontalAlignment="Left" FontSize="12" Margin="0,8,0,0"
+                                            Visibility="{Binding ShowCopilotSetup, Converter={StaticResource VisibleWhenTrue}}"/>
                                     <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
                                                         AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
                                 </DockPanel>
@@ -572,7 +575,7 @@
                                     <Button x:Name="AskQuestionButton" Grid.Column="1" Content="Ask AI" Click="AskQuestion_Click"
                                             IsEnabled="{Binding CanAskQuestion}" Padding="10,3" Margin="8,0,0,0"/>
                                 </Grid>
-                                <Button Content="Explain changes with Copilot…" Click="ExplainChanges_Click" IsEnabled="{Binding CanExplainChanges}" Padding="10,6" Margin="0,0,0,8"
+                                <Button Content="What changed? Ask Copilot…" Click="ExplainChanges_Click" IsEnabled="{Binding CanExplainChanges}" Padding="10,6" Margin="0,0,0,8"
                                         Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"
                                         ToolTip="Preview the comparison summary and privacy options before sending"/>
                                 <Grid>
