@@ -60,11 +60,15 @@ public sealed class NativeUiTests
                         """;
                     var sent = new List<AnalysisPayload>();
                     bool waitForCancellation = false;
+                    var expectedSummaryKind = AnalysisKind.LargestFolders;
                     var analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var history = new ScanHistoryStore(historyFolder);
                     string performanceSettingsPath = Path.Combine(historyFolder, "performance.json");
                     var main = new MainWindow(async (payload, progress, ct) =>
                     {
+                        // This legacy scenario counts foreground requests; background behavior is tested separately.
+                        if (payload.Kind is { } kind && kind != expectedSummaryKind)
+                            await Task.Delay(Timeout.Infinite, ct);
                         sent.Add(payload);
                         progress.Report(summary);
                         analysisEntered.TrySetResult();
@@ -285,6 +289,7 @@ public sealed class NativeUiTests
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
                         var cleanupScan = completed with { CapturedAt = completed.CapturedAt.AddSeconds(4) };
                         main.PresentSnapshot(cleanupScan, Children());
+                        expectedSummaryKind = AnalysisKind.CleanupOpportunities;
                         await main.SummarizeCompletedScanAsync(cleanupScan, true);
                         await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
@@ -303,6 +308,7 @@ public sealed class NativeUiTests
                         Assert.Contains("Selected folder sends the open folder", main.AutoSummaryDescription);
                         var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
                         main.PresentSnapshot(fallback, Children());
+                        expectedSummaryKind = AnalysisKind.LargestFolders;
                         await main.SummarizeCompletedScanAsync(fallback, true);
                         await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
