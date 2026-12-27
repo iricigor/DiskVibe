@@ -60,11 +60,15 @@ public sealed class NativeUiTests
                         """;
                     var sent = new List<AnalysisPayload>();
                     bool waitForCancellation = false;
+                    var expectedSummaryKind = AnalysisKind.LargestFolders;
                     var analysisEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var history = new ScanHistoryStore(historyFolder);
                     string performanceSettingsPath = Path.Combine(historyFolder, "performance.json");
                     var main = new MainWindow(async (payload, progress, ct) =>
                     {
+                        // This legacy scenario counts foreground requests; background behavior is tested separately.
+                        if (payload.Kind is { } kind && kind != expectedSummaryKind)
+                            await Task.Delay(Timeout.Infinite, ct);
                         sent.Add(payload);
                         progress.Report(summary);
                         analysisEntered.TrySetResult();
@@ -194,6 +198,7 @@ public sealed class NativeUiTests
                         Assert.Empty(sent);
 
                         await main.SummarizeCompletedScanAsync(completed, true);
+                        await StopPrefetchAsync(main);
                         var payload = Assert.Single(sent);
                         Assert.Equal(100, payload.FolderCount);
                         Assert.True(payload.Masked);
@@ -224,6 +229,7 @@ public sealed class NativeUiTests
                         // A follow-up resends exactly the snapshot already shared, plus the question and earlier answer.
                         string question = main.FollowUps[1];
                         await main.AskFollowUpAsync(question);
+                        await StopPrefetchAsync(main);
                         Assert.Equal(2, sent.Count);
                         Assert.Equal(sent[0].SnapshotJson, sent[1].SnapshotJson);
                         Assert.Contains("How can I safely clean up <user-1> caches?", sent[1].Prompt);
@@ -291,7 +297,9 @@ public sealed class NativeUiTests
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
                         var cleanupScan = completed with { CapturedAt = completed.CapturedAt.AddSeconds(4) };
                         main.PresentSnapshot(cleanupScan, Children());
+                        expectedSummaryKind = AnalysisKind.CleanupOpportunities;
                         await main.SummarizeCompletedScanAsync(cleanupScan, true);
+                        await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
                         Assert.Equal(1, sent[3].FolderCount);
                         Assert.DoesNotContain("private-name", sent[3].Prompt);
@@ -305,15 +313,18 @@ public sealed class NativeUiTests
                         main.Navigate(Assert.Single(main.Rows).Folder);
                         Assert.True(main.CanReview);
                         Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
-                        Assert.Contains("Selected folder runs only from Review", main.AutoSummaryDescription);
+                        Assert.Contains("Selected folder sends the open folder", main.AutoSummaryDescription);
                         var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
                         main.PresentSnapshot(fallback, Children());
+                        expectedSummaryKind = AnalysisKind.LargestFolders;
                         await main.SummarizeCompletedScanAsync(fallback, true);
+                        await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
                         Assert.Equal("Largest folders", main.AnalysisCaption);
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
                     });
 
+                    RunWithDispatcher(() => VerifyInsightSwitchingAsync(snapshot, history, performanceSettingsPath));
                     waitForCancellation = false;
                     RunWithDispatcher(() => VerifyHistoryAndComparisonAsync(main, directory, history, sent));
                     Assert.Equal(7, sent.Count);
@@ -361,6 +372,202 @@ public sealed class NativeUiTests
         {
             Directory.Delete(directory, recursive: true);
             if (Directory.Exists(historyFolder)) Directory.Delete(historyFolder, recursive: true);
+        }
+    }
+
+    private static async Task StopPrefetchAsync(MainWindow main)
+    {
+        main.AutoSummarize = false;
+        await main.InsightsTask;
+        main.AutoSummarize = true;
+    }
+
+    private static async Task VerifyInsightSwitchingAsync(ScanSnapshot snapshot, ScanHistoryStore history, string settingsPath)
+    {
+        var sent = new List<AnalysisPayload>();
+        var distributionEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDistribution = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool blockDistribution = true;
+        bool failCleanup = false;
+        bool blockFollowUp = false;
+        var followUpEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFollowUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int active = 0;
+        var main = new MainWindow(async (payload, progress, ct) =>
+        {
+            Assert.Equal(1, ++active);
+            try
+            {
+                sent.Add(payload);
+                if (blockFollowUp && payload.Prompt.Contains("EARLIER ANSWER"))
+                {
+                    followUpEntered.TrySetResult();
+                    await releaseFollowUp.Task.WaitAsync(ct);
+                }
+                if (payload.Kind == AnalysisKind.SpaceDistribution && blockDistribution)
+                {
+                    distributionEntered.TrySetResult();
+                    await releaseDistribution.Task.WaitAsync(ct);
+                }
+                if (payload.Kind == AnalysisKind.CleanupOpportunities && failCleanup)
+                    throw new InvalidOperationException("Cleanup test failure");
+                string answer = $"## {payload.Title}\n\nAnswer for {payload.Subject ?? payload.Type!.Name}. Review C:\\Users\\<user-1>.\n\n## Follow-up questions\n\n- Explain {payload.Type!.ShortName}?";
+                progress.Report(answer);
+                return answer;
+            }
+            finally { active--; }
+        }, refreshDrives: false, history: history, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()),
+            performanceSettingsPath: settingsPath);
+        Dictionary<FolderEntry, FolderEntry[]> Children() => snapshot.Folders.Where(f => f.Parent is not null)
+            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
+        try
+        {
+            main.PresentSnapshot(snapshot, Children());
+            await main.SummarizeCompletedScanAsync(snapshot, true);
+            string firstAnswer = main.AnalysisText;
+            await distributionEntered.Task;
+            Assert.False(main.IsAnalyzing);
+            Assert.True(main.CanCancelAnalysis);
+            Assert.True(main.ShowFollowUps);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+            Assert.Empty(main.AnalysisText);
+            Assert.Empty(main.FollowUps);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+            Assert.Equal(firstAnswer, main.AnalysisText);
+            blockDistribution = false;
+            releaseDistribution.TrySetResult();
+            await main.InsightsTask;
+            Assert.Equal(firstAnswer, main.AnalysisText);
+            Assert.Equal(new[] { AnalysisKind.LargestFolders, AnalysisKind.SpaceDistribution, AnalysisKind.CleanupOpportunities },
+                sent.Select(p => p.Kind!.Value));
+            Assert.All(sent, p => { Assert.True(p.Masked); Assert.DoesNotContain("private-name", p.Prompt); });
+
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+            Assert.Contains("Answer for Space distribution", main.AnalysisText);
+            Assert.Contains(sent[1].RestoreProfiles(@"C:\Users\<user-1>"), main.AnalysisText);
+            Assert.DoesNotContain("<user-1>", main.AnalysisText);
+            Assert.Equal("Space distribution", main.AnalysisCaption);
+            await main.AskFollowUpAsync(Assert.Single(main.FollowUps));
+            Assert.Equal(sent[1].SnapshotJson, sent[^1].SnapshotJson);
+            Assert.Contains("Answer for Space distribution", sent[^1].Prompt);
+            Assert.DoesNotContain("private-name", sent[^1].Prompt);
+            string conversation = main.AnalysisText;
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+            Assert.Contains("Answer for Cleanup opportunities", main.AnalysisText);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+            Assert.Equal(conversation, main.AnalysisText);
+            Assert.Equal(4, sent.Count);
+
+            main.Navigate(snapshot.Folders.First(f => f.Parent == snapshot.Root));
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
+            await main.InsightsTask;
+            string folderAnswer = main.AnalysisText;
+            Assert.Equal(AnalysisKind.SelectedFolder, sent[^1].Kind);
+            var nested = snapshot.Folders.First(f => f.Parent == main.FocusFolder);
+            main.Navigate(nested);
+            Assert.Empty(main.AnalysisText);
+            await main.InsightsTask;
+            Assert.NotEqual(folderAnswer, main.AnalysisText);
+            Assert.NotEqual(sent[^2].SnapshotJson, sent[^1].SnapshotJson);
+
+            main.AutoSummarize = false;
+            main.PresentSnapshot(snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) }, Children());
+            int count = sent.Count;
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+            Assert.Empty(main.FollowUps);
+            Assert.Empty(main.AnalysisText);
+            Assert.Contains("Review & summarize", main.AnalysisStatus);
+            Assert.Equal(count, sent.Count);
+
+            // Cancelling background work keeps the completed answer and does not send the remaining type.
+            main.AutoSummarize = true;
+            blockDistribution = true;
+            distributionEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            releaseDistribution = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var next = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(2) };
+            main.PresentSnapshot(next, Children());
+            await main.SummarizeCompletedScanAsync(next, true);
+            await distributionEntered.Task;
+            firstAnswer = main.AnalysisText;
+            FindButton(main, "Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await main.InsightsTask;
+            Assert.Equal(firstAnswer, main.AnalysisText);
+            Assert.Equal(count + 2, sent.Count);
+            Assert.False(main.CanCancelAnalysis);
+
+            // A failure belongs to its type, never to another answer.
+            blockDistribution = false;
+            failCleanup = true;
+            next = next with { CapturedAt = next.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(next, Children());
+            await main.SummarizeCompletedScanAsync(next, true);
+            firstAnswer = main.AnalysisText;
+            await main.InsightsTask;
+            Assert.Equal(firstAnswer, main.AnalysisText);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+            Assert.Contains("Cleanup test failure", main.AnalysisText);
+            Assert.Empty(main.FollowUps);
+
+            failCleanup = false;
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+            blockDistribution = true;
+            distributionEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            releaseDistribution = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            next = next with { CapturedAt = next.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(next, Children());
+            await main.SummarizeCompletedScanAsync(next, true);
+            await distributionEntered.Task;
+            // A follow-up interrupts background inference, then the remaining types resume sequentially.
+            blockDistribution = false;
+            string question = Assert.Single(main.FollowUps);
+            await main.AskFollowUpAsync(question);
+            var followUp = sent.Last(p => p.Prompt.Contains("EARLIER ANSWER"));
+            Assert.Equal(AnalysisKind.LargestFolders, followUp.Kind);
+            Assert.Contains("Answer for Largest folders", followUp.Prompt);
+            conversation = main.AnalysisText;
+            await main.InsightsTask;
+            Assert.Equal(conversation, main.AnalysisText);
+
+            // Switching types during a streamed foreground answer keeps the chosen card and questions intact.
+            blockFollowUp = true;
+            var asking = main.AskFollowUpAsync(Assert.Single(main.FollowUps));
+            await followUpEntered.Task;
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+            string cleanupAnswer = main.AnalysisText;
+            string cleanupQuestion = Assert.Single(main.FollowUps);
+            releaseFollowUp.TrySetResult();
+            await asking;
+            await main.InsightsTask;
+            Assert.Equal(cleanupAnswer, main.AnalysisText);
+            Assert.Equal(cleanupQuestion, Assert.Single(main.FollowUps));
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+            Assert.NotEqual(conversation, main.AnalysisText);
+
+            blockDistribution = true;
+            distributionEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            releaseDistribution = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            next = next with { CapturedAt = next.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(next, Children());
+            count = sent.Count;
+            await main.SummarizeCompletedScanAsync(next, true);
+            await distributionEntered.Task;
+            firstAnswer = main.AnalysisText;
+            main.AutoSummarize = false;
+            await main.InsightsTask;
+            Assert.Equal(count + 2, sent.Count);
+            Assert.Equal(firstAnswer, main.AnalysisText);
+            Assert.False(main.CanCancelAnalysis);
+            // A replacement scan has no answers from the previous scan, including its cancelled request.
+            main.PresentSnapshot(next with { CapturedAt = next.CapturedAt.AddMinutes(1) }, Children());
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+            Assert.Empty(main.AnalysisText);
+            Assert.Empty(main.FollowUps);
+            Assert.Contains("Review & summarize", main.AnalysisStatus);
+        }
+        finally
+        {
+            main.Close();
+            await main.InsightsTask;
         }
     }
 

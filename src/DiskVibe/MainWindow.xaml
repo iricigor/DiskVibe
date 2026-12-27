@@ -551,7 +551,7 @@
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}" Padding="10,6"
                                             ToolTip="{Binding ReviewHint}" ToolTipService.ShowOnDisabled="True"/>
-                                    <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="12,6" Margin="8,0,0,0"/>
+                                    <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding CanCancelAnalysis}" Padding="12,6" Margin="8,0,0,0"/>
                                 </Grid>
                             </StackPanel>
                         </Grid>
