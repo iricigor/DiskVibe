@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace DiskVibe.Core;
 
@@ -38,7 +39,7 @@ public static class ComparisonPayloadBuilder
 
     public static AnalysisPayload Build(ScanComparison comparison, bool maskProfiles)
     {
-        var mask = ProfileMask.Create(maskProfiles);
+        var profiles = ProfileMask.Create(maskProfiles, out var mask);
         var invariant = CultureInfo.InvariantCulture;
         static string Size(long bytes) => ByteSize.Format(bytes, CultureInfo.InvariantCulture);
         static string Status(long errors, bool incomplete) => !incomplete ? "complete"
@@ -85,25 +86,51 @@ public static class ComparisonPayloadBuilder
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })
         }, JsonOptions);
-        return new(Instructions + Environment.NewLine + json, json, changes.Count, maskProfiles);
+        return new(Instructions + Environment.NewLine + json, json, changes.Count, maskProfiles) { Profiles = profiles };
     }
 }
 
-internal static class ProfileMask
+internal sealed partial class ProfileMask
 {
+    private readonly Dictionary<string, string> _aliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Replaces profile names beneath \Users\ with aliases that are consistent within one message and distinct between profiles.</summary>
-    public static Func<string, string> Create(bool enabled)
+    public static ProfileMask? Create(bool enabled, out Func<string, string> mask)
     {
-        if (!enabled) return path => path;
-        var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        return path => AnalysisPayloadBuilder.ProfileName().Replace(path, match =>
+        if (!enabled)
         {
-            if (!aliases.TryGetValue(match.Value, out var alias))
+            mask = path => path;
+            return null;
+        }
+        var profiles = new ProfileMask();
+        mask = path => AnalysisPayloadBuilder.ProfileName().Replace(path, match =>
+        {
+            if (!profiles._aliases.TryGetValue(match.Value, out var alias))
             {
-                alias = match.Groups[1].Value + $"<user-{aliases.Count + 1}>";
-                aliases.Add(match.Value, alias);
+                string token = $"<user-{profiles._aliases.Count + 1}>";
+                alias = match.Groups[1].Value + token;
+                profiles._aliases.Add(match.Value, alias);
+                profiles._names.Add(token, match.Value[match.Groups[1].Length..]);
             }
             return alias;
         });
+        return profiles;
     }
+
+    public string Restore(string text) => Alias().Replace(text,
+        match => _names.GetValueOrDefault(match.Value) ?? match.Value);
+
+    public string MaskKnownProfiles(string text)
+    {
+        if (_names.Count == 0) return text;
+        string names = string.Join("|", _names.Values.OrderByDescending(name => name.Length).Select(Regex.Escape));
+        // Restored aliases can also appear as names in prose; mask them before re-sharing the conversation.
+        return Regex.Replace(text, $@"(?<![\p{{L}}\p{{N}}_-])(?:{names})(?![\p{{L}}\p{{N}}_-])",
+            match => _names.First(pair => pair.Value.Equals(match.Value, StringComparison.OrdinalIgnoreCase)).Key,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    [GeneratedRegex(@"<user-\d+>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Alias();
 }

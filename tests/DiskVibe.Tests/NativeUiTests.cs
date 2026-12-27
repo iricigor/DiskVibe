@@ -55,7 +55,7 @@ public sealed class NativeUiTests
                         ## Follow-up questions
 
                         - What is stored in `Cache`?
-                        - How can I safely clean up build artifacts?
+                        - How can I safely clean up `<user-1>` caches?
                         - Which folders should I review first?
                         """;
                     var sent = new List<AnalysisPayload>();
@@ -200,8 +200,10 @@ public sealed class NativeUiTests
                         Assert.DoesNotContain("private-name", payload.Prompt);
                         using var json = JsonDocument.Parse(payload.SnapshotJson);
                         Assert.False(json.RootElement.GetProperty("rootIncluded").GetBoolean());
-                        var (body, suggestions) = CopilotResponse.SplitFollowUps(summary);
+                        var (body, suggestions) = CopilotResponse.SplitFollowUps(payload.RestoreProfiles(summary));
                         Assert.Equal(body, main.AnalysisText);
+                        Assert.NotEqual(CopilotResponse.SplitFollowUps(summary).Body, main.AnalysisText);
+                        Assert.DoesNotContain("<user-1>", main.AnalysisText);
                         Assert.Equal(suggestions, main.FollowUps);
                         Assert.Equal(3, main.FollowUps.Count);
                         Assert.True(main.ShowFollowUps);
@@ -224,7 +226,9 @@ public sealed class NativeUiTests
                         await main.AskFollowUpAsync(question);
                         Assert.Equal(2, sent.Count);
                         Assert.Equal(sent[0].SnapshotJson, sent[1].SnapshotJson);
-                        Assert.Contains(question, sent[1].Prompt);
+                        Assert.Contains("How can I safely clean up <user-1> caches?", sent[1].Prompt);
+                        Assert.DoesNotContain(question, sent[1].Prompt);
+                        Assert.DoesNotContain("private-name", sent[1].Prompt);
                         Assert.Contains("EARLIER ANSWER", sent[1].Prompt);
                         Assert.StartsWith(body, main.AnalysisText);
                         Assert.Contains($"**You asked:** {question}", main.AnalysisText);
@@ -253,11 +257,15 @@ public sealed class NativeUiTests
                         var running = main.SummarizeCompletedScanAsync(next, true);
                         await analysisEntered.Task;
                         Assert.True(main.IsAnalyzing);
+                        for (int i = 0; i < 100 && !main.AnalysisText.Contains("Build artifacts"); i++) await Task.Delay(10);
+                        Assert.Contains("Build artifacts", main.AnalysisText);
+                        Assert.DoesNotContain("<user-1>", main.AnalysisText);
                         FindButton(main, "Cancel").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                         await running;
                         Assert.Equal(3, sent.Count);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("incomplete", main.AnalysisStatus);
+                        Assert.DoesNotContain("<user-1>", main.AnalysisText);
 
                         // Automatic summaries follow the selected whole-scan analysis type, which is shown with the result.
                         waitForCancellation = false;

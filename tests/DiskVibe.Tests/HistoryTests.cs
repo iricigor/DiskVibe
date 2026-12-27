@@ -327,6 +327,12 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(0, json.RootElement.GetProperty("warnings").GetArrayLength());
         Assert.Equal("all", json.RootElement.GetProperty("earlierScan").GetProperty("recordedFolders").GetString());
         Assert.Contains("alice", ComparisonPayloadBuilder.Build(comparison, maskProfiles: false).Prompt);
+        string response = payload.RestoreProfiles(@"Growth in Q:\Users\<user-1>\f119.");
+        Assert.Equal(@"Growth in Q:\Users\alice\f119.", response);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, response, @"Why did Q:\Users\alice grow?");
+        Assert.DoesNotContain("alice", followUp.Prompt);
+        Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
+        Assert.Equal("alice", followUp.RestoreProfiles("<user-1>"));
     }
 
     private static (FolderChangeKind, long, long) Describe(FolderChange change) => (change.Kind, change.Before ?? -1, change.After);

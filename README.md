@@ -379,8 +379,10 @@ characters per token; it is **not** a billing quote or an exact tokenizer count.
 The runtime also supplies a fixed read-only system instruction and protocol/authentication metadata.
 
 Profile masking is enabled by default for names beneath `\Users\`, case-insensitively.
-Aliases are consistent within a message and distinct between profiles. **This is not
-anonymization:** other sensitive folder names, custom profile locations, drive identifiers
+Aliases are consistent within a message and distinct between profiles. DiskVibe keeps the mapping locally
+and restores profile names in displayed answers and suggested follow-up questions. Follow-ups mask those
+names again in the question and earlier answer before sending; the approved JSON stays unchanged.
+**This is not anonymization:** other sensitive folder names, custom profile locations, drive identifiers
 and sizes remain visible. Automatic summaries always mask profiles and exclude the root.
 For manual requests, review the entire preview before confirming. Changing a privacy control
 regenerates the preview; confirming freezes that exact version.
