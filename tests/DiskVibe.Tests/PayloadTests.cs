@@ -254,6 +254,29 @@ public sealed class PayloadTests : IDisposable
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData(" \r\n\t")]
+    public void EmptyQuestionsAreRejected(string question)
+    {
+        var basis = new AnalysisPayload("prompt", "{}", 0, true);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.FollowUp(basis, "", question));
+    }
+
+    [Fact]
+    public void FreeTextQuestionsAreBoundedAndPreserveTheApprovedContext()
+    {
+        var basis = new AnalysisPayload("prompt", "{\"folders\":[]}", 0, true)
+            { Kind = AnalysisKind.SelectedFolder, Subject = @"C:\Cache" };
+        string question = new('x', 2000);
+        var payload = AnalysisPayloadBuilder.FollowUp(basis, "", question);
+        Assert.Contains(question, payload.Prompt);
+        Assert.Equal(basis.SnapshotJson, payload.SnapshotJson);
+        Assert.Equal(basis.Kind, payload.Kind);
+        Assert.Equal(basis.Subject, payload.Subject);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.FollowUp(basis, "", question + "x"));
+    }
+
+    [Theory]
     [InlineData("## Follow-up questions")]
     [InlineData("### Suggested follow-ups:")]
     [InlineData("**Follow-up questions:**")]

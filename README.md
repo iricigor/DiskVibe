@@ -116,6 +116,13 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    and free space), the biggest space users and what is worth checking; every type ends with three suggested
    follow-up questions shown as buttons.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
+   You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
+   (up to 2,000 characters). Before the first answer, the selected analysis type's scan data and your question
+   are previewed for approval; later questions reuse only the already-shared snapshot, including comparisons.
+   Known profile paths in questions use the same masking aliases as the scan; other text you enter is not anonymized.
+   A replacement system prompt restricts all AI requests to disk analysis and safe manual cleanup,
+   instructs Copilot to refuse unrelated requests, and treats paths and earlier answers as untrusted data.
+   This is an instruction to the model, not a guarantee of perfect topic filtering; AI answers still require review.
    Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
    as compact chat buttons below the answer without covering it; Copilot is asked to keep each to eight words
    and 60 characters, without full paths or repeated sizes.
@@ -123,7 +130,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    Unusually long questions scroll independently within a capped area so the response retains its reading
    space. Long status text is kept to one line; hover it for the full message.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
-   Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
+   Only one summary or question runs at a time. Answers use compact native formatting in a resizable pane.
    After the first answer, automatic sharing obtains the other whole-scan insights sequentially in the
    background. These answers are cached for the current scan and displayed only when you select their type.
    Background requests do not replace the answer you are reading. Follow-ups use the displayed answer's

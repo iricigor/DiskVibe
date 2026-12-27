@@ -13,13 +13,19 @@ public partial class ConsentWindow : Window
     public ConsentWindow(ScanSnapshot snapshot) : this(snapshot, AnalysisKind.LargestFolders) { }
 
     /// <summary>Previews the message of an analysis type. Selected folder needs the <paramref name="folder"/> it examines.</summary>
-    public ConsentWindow(ScanSnapshot snapshot, AnalysisKind kind, FolderEntry? folder = null) : this(snapshot, AnalysisType.Get(kind), folder) { }
+    public ConsentWindow(ScanSnapshot snapshot, AnalysisKind kind, FolderEntry? folder = null, string? question = null)
+        : this(snapshot, AnalysisType.Get(kind), folder, question) { }
 
-    private ConsentWindow(ScanSnapshot snapshot, AnalysisType type, FolderEntry? folder) : this(
+    private ConsentWindow(ScanSnapshot snapshot, AnalysisType type, FolderEntry? folder, string? question) : this(
         $"Drive: {snapshot.Volume.Root}  |  Scope: {snapshot.Scope}\nSnapshot: {snapshot.CapturedAt:g}  |  {snapshot.Method}",
         folder is null ? $"Analysis: {type.Name}" : $"Analysis: {type.Name}  |  Folder: {folder.Path}",
-        $"{type.Examines} {type.Limits} {NotSent}",
-        (mask, includeRoot) => AnalysisPayloadBuilder.Build(snapshot, type.Kind, mask, includeRoot, folder),
+        $"{type.Examines} {type.Limits} {NotSent}" +
+        (question is null ? "" : " Your question is also sent; known profile paths use the same aliases as the scan. Other text is not anonymized."),
+        (mask, includeRoot) =>
+        {
+            var basis = AnalysisPayloadBuilder.Build(snapshot, type.Kind, mask, includeRoot, folder);
+            return question is null ? basis : AnalysisPayloadBuilder.FollowUp(basis, "", question);
+        },
         // Only the Largest folders list can include the scan root itself.
         offerRoot: type.Kind == AnalysisKind.LargestFolders)
     { }

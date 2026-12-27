@@ -542,16 +542,38 @@
                                 </ScrollViewer>
                             </Grid>
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
-                                <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
-                                           ToolTip="{Binding AnalysisStatus}" FontSize="11" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="QuestionInput" Text="{Binding QuestionText, UpdateSourceTrigger=PropertyChanged}"
+                                             MaxLength="2000" IsEnabled="{Binding CanAnalyze}" Padding="8,3"
+                                             AutomationProperties.Name="Disk analysis question"
+                                             ToolTip="Disk-analysis questions only. Known profile paths are masked; other text is not anonymized. The first question previews scan data; later questions reuse the shared data."/>
+                                    <TextBlock Text="Ask about disk usage or safe cleanup" FontSize="11" Margin="9,0"
+                                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers><DataTrigger Binding="{Binding QuestionText}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <Button x:Name="AskQuestionButton" Grid.Column="1" Content="Ask AI" Click="AskQuestion_Click"
+                                            IsEnabled="{Binding CanAskQuestion}" Padding="10,3" Margin="8,0,0,0"/>
+                                </Grid>
                                 <Button Content="Explain changes with Copilot…" Click="ExplainChanges_Click" IsEnabled="{Binding CanExplainChanges}" Padding="10,6" Margin="0,0,0,8"
                                         Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"
                                         ToolTip="Preview the comparison summary and privacy options before sending"/>
                                 <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                    <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}" Padding="10,6"
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding AnalysisStatus}" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding AnalysisStatus}" FontSize="11" VerticalAlignment="Center"
+                                               AutomationProperties.LiveSetting="Polite"/>
+                                    <Button Grid.Column="1" Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}"
+                                            Style="{StaticResource LinkButton}" Padding="0" Margin="8,0,0,0"
                                             ToolTip="{Binding ReviewHint}" ToolTipService.ShowOnDisabled="True"/>
-                                    <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding CanCancelAnalysis}" Padding="12,6" Margin="8,0,0,0"/>
+                                    <Button Grid.Column="2" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding CanCancelAnalysis}"
+                                            Style="{StaticResource LinkButton}" Padding="0" Margin="8,0,0,0"/>
                                 </Grid>
                             </StackPanel>
                         </Grid>

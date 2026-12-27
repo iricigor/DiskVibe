@@ -25,6 +25,7 @@ public partial class MainWindow
         _conversationPayload = null;
         _conversationIsComparison = false;
         FollowUps.Clear();
+        Notify(nameof(CanAskQuestion));
         AnalysisText = Introduction;
         AnalysisCaption = "";
         AnalysisStatus = "No summary sent yet.";
@@ -49,6 +50,7 @@ public partial class MainWindow
             : AutoSummarize && _insightsEnabled
                 ? $"Waiting for {SelectedAnalysisType.Name.ToLowerInvariant()}..."
                 : "Use Review & summarize to preview and send this analysis.";
+        Notify(nameof(CanAskQuestion));
         StartInsights();
     }
 
@@ -62,6 +64,7 @@ public partial class MainWindow
         AnalysisStatus = insight.Status;
         FollowUps.Clear();
         foreach (var question in insight.Questions) FollowUps.Add(question);
+        Notify(nameof(CanAskQuestion));
     }
 
     private void StartInsights()

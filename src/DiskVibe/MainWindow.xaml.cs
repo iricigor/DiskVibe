@@ -39,6 +39,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _search = "", _scanStatus = "Ready when you are.", _scanDetail = "Choose a drive and start a local, read-only scan.";
     private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
     private string _conversation = "";
+    private string _questionText = "";
     private AnalysisPayload? _conversationPayload;
     private AnalysisType _analysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
     private string _analysisCaption = "";
@@ -91,6 +92,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
     public ObservableCollection<string> FollowUps { get; } = [];
     public bool ShowFollowUps => FollowUps.Count > 0 && !IsAnalyzing;
+    public string QuestionText
+    {
+        get => _questionText;
+        set { _questionText = value; Notify(); Notify(nameof(CanAskQuestion)); }
+    }
+    public bool CanAskQuestion => CanAnalyze && (_conversationPayload is not null || CanReview)
+        && !string.IsNullOrWhiteSpace(QuestionText) && QuestionText.Length <= AnalysisPayloadBuilder.MaxQuestionLength;
     public string MaximizeGlyph => WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
     public string MaximizeLabel => WindowState == WindowState.Maximized ? "Restore" : "Maximize";
 
@@ -163,7 +171,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (value is { IsAvailable: true } && value != _analysisType)
             {
                 _analysisType = value;
-                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint) }) Notify(name);
+                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint), nameof(CanAskQuestion) }) Notify(name);
                 ShowSelectedInsight();
             }
             Notify();
@@ -313,7 +321,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Notify(nameof(CanCancelAnalysis));
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
             nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
-            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
+            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
         NotifyComparisonState();
     }
 
@@ -332,6 +340,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Rows = [];
         Notify(nameof(Rows));
         Map.SetTiles([]);
+        QuestionText = "";
         ScanNotice = "";
         ResetHistory();
         NotifyState();
@@ -880,10 +889,48 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if ((sender as FrameworkElement)?.DataContext is string question) await AskFollowUpAsync(question);
     }
 
+    private async void AskQuestion_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanAskQuestion || _snapshot is not { } snapshot) return;
+        string question = QuestionText.Trim();
+        AnalysisPayload? approved = null;
+        if (_conversationPayload is null)
+        {
+            var type = SelectedAnalysisType;
+            var dialog = new ConsentWindow(snapshot, type.Kind, type.NeedsFolder ? FocusFolder : null, question) { Owner = this };
+            if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } payload) return;
+            if (!CanAnalyze || !ReferenceEquals(_snapshot, snapshot))
+            {
+                AnalysisStatus = "The scan changed while the preview was open. Nothing was sent; review again.";
+                return;
+            }
+            approved = payload;
+        }
+        await AskQuestionAsync(question, approved);
+    }
+
+    internal async Task AskQuestionAsync(string question, AnalysisPayload? approved = null)
+    {
+        if (!CanAnalyze || string.IsNullOrWhiteSpace(question) || question.Length > AnalysisPayloadBuilder.MaxQuestionLength) return;
+        if (_conversationPayload is null && approved is null)
+        {
+            AnalysisStatus = "Review the question and scan data before sending. Nothing was sent.";
+            return;
+        }
+        if (_conversationPayload is { } basis)
+        {
+            string earlier = _conversation;
+            await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question.Trim());
+        }
+        else
+            await RunAnalysisAsync(_ => Task.FromResult(approved), question.Trim());
+    }
+
     /// <summary>Asks a suggested follow-up. It resends only the snapshot the conversation already shared, plus the question.</summary>
     internal Task AskFollowUpAsync(string question)
     {
-        if (_conversationPayload is not { } basis || !CanAnalyze) return Task.CompletedTask;
+        if (_conversationPayload is not { } basis || !CanAnalyze || string.IsNullOrWhiteSpace(question)
+            || question.Length > AnalysisPayloadBuilder.MaxQuestionLength) return Task.CompletedTask;
         string earlier = _conversation;
         return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question);
     }
@@ -912,7 +959,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var previousFollowUps = FollowUps.ToArray();
         FollowUps.Clear();
         // A follow-up keeps the conversation above it; a new summary starts a fresh conversation.
-        string prefix = question is null ? "" : $"{_conversation}\n\n---\n\n**You asked:** {question}\n\n";
+        string prefix = question is null ? "" : (_conversation.Length == 0 ? "" : $"{_conversation}\n\n---\n\n")
+            + $"**You asked:** {question}\n\n";
         string subject = comparison is null ? "Summary" : "Explanation";
         AnalysisStatus = question is not null ? "Asking Copilot..." : comparison is null ? "Preparing the folder summary..." : "Preparing the comparison...";
         _pendingAnalysis = null;
@@ -941,7 +989,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (Display())
             {
                 AnalysisText = prefix;
-                if (question is null) AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                if (question is null || conversationPayload is null)
+                    AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
                 AnalysisStatus = question is not null ? "Asking Copilot..."
                     : comparison is null ? approved.Activity
                     : $"Explaining {approved.FolderCount} folder changes with Copilot...";
@@ -962,14 +1011,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
             if (ReferenceEquals(_snapshot, snapshot) && approved.Kind is { } kind && (question is null || !wasComparison))
             {
-                var basis = question is null ? approved : conversationPayload!;
+                var basis = question is null ? approved : conversationPayload ?? approved;
                 _insights[(kind, kind == AnalysisKind.SelectedFolder ? key.Folder : null)] = new(basis, text, questions, status);
                 if (AutoSummarize) _insightsEnabled = true;
             }
             if (Display())
             {
                 _conversation = text;
-                if (question is null)
+                if (question is null || conversationPayload is null)
                 {
                     _conversationPayload = approved;
                     _conversationIsComparison = comparison is not null;
