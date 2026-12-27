@@ -298,6 +298,10 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   folders. A folder missing from the saved scan is *new* when its nearest recorded ancestor kept all of its
   subfolders; otherwise its earlier size is shown as an upper bound such as `≤ 12 MiB` and its change as a range.
   *Removed* means this scan did not find the folder: it was deleted, renamed or moved, or is now skipped.
+- For a quick result, the biggest-changes summary checks all saved folders plus the 100 largest current folders
+  not recorded before, rather than calculating changes for every small new folder. The comparison bar and
+  Copilot preview disclose this limit when it applies. Smaller folders still show their individual changes
+  when you browse them; totals always cover the whole scan.
 - When a Standard scan could not fully list a folder (for example because access was denied), DiskVibe does not
   guess what is beneath it: folders there show an *unknown* earlier size, or are listed as *not found* rather than
   removed, and are marked partial, as are folders whose sizes may be undercounted. Unknown changes are not ranked
