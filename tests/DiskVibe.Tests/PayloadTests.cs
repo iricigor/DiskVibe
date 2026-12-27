@@ -184,6 +184,50 @@ public sealed class PayloadTests : IDisposable
     }
 
     [Fact]
+    public void ResponsesRestoreOnlyThisPayloadsProfilesAndFollowUpsMaskThemAgain()
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Downloads", 500), (@"C:\Users\bob\Cache", 300)]);
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        string response = "Check `C:\\Users\\<USER-1>\\Downloads` and `C:/Users/<user-2>/Cache` for <user-1>.\n\n"
+            + "## Follow-up questions\n- What holds C:\\Users\\<user-1>\\Downloads?\n- What holds <user-2>?\n- What holds <user-99>?";
+        string restored = payload.RestoreProfiles(response);
+        Assert.Contains(@"C:\Users\alice\Downloads", restored);
+        Assert.Contains("C:/Users/bob/Cache", restored);
+        Assert.Contains("for alice.", restored);
+        Assert.Contains("<user-99>", restored);
+        var (body, questions) = CopilotResponse.SplitFollowUps(restored);
+        Assert.Contains("alice", questions[0]);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, body, questions[0]);
+        Assert.DoesNotContain("alice", followUp.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("bob", followUp.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
+        Assert.Equal(restored, followUp.RestoreProfiles(response));
+        var next = AnalysisPayloadBuilder.FollowUp(followUp, restored, questions[1]);
+        Assert.DoesNotContain("bob", next.Prompt);
+        Assert.Contains("<user-2>", next.Prompt);
+        Assert.Contains("alice2", AnalysisPayloadBuilder.FollowUp(payload, "", @"What holds C:\Users\alice2?").Prompt);
+        Assert.Equal(response, AnalysisPayloadBuilder.Build(snapshot, false).RestoreProfiles(response));
+        var other = AnalysisPayloadBuilder.Build(Synthetic(@"C:\", [(@"C:\Users\carol\Cache", 100)]), true);
+        Assert.Equal("carol / <user-2>", other.RestoreProfiles("<user-1> / <user-2>"));
+        Assert.DoesNotContain("alice", JsonSerializer.Serialize(payload));
+        Assert.DoesNotContain("bob", JsonSerializer.Serialize(payload));
+    }
+
+    [Theory]
+    [InlineData(AnalysisKind.LargestFolders)]
+    [InlineData(AnalysisKind.SpaceDistribution)]
+    [InlineData(AnalysisKind.CleanupOpportunities)]
+    [InlineData(AnalysisKind.SelectedFolder)]
+    public void EveryAnalysisTypeKeepsItsLocalProfileMapping(AnalysisKind kind)
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Downloads", 100)]);
+        var folder = snapshot.Folders.Single(f => f.Path == @"C:\Users\alice");
+        var payload = AnalysisPayloadBuilder.Build(snapshot, kind, true, folder: folder);
+        Assert.DoesNotContain("alice", payload.Prompt);
+        Assert.Equal(@"C:\Users\alice\Downloads", payload.RestoreProfiles(@"C:\Users\<user-1>\Downloads"));
+    }
+
+    [Fact]
     public async Task SizesAreCultureInvariantAndFollowUpsReuseTheSharedSnapshot()
     {
         string folder = Directory.CreateDirectory(Path.Combine(_root, "Users", "alice", "Cache")).FullName;

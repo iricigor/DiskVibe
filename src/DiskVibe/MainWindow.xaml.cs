@@ -941,7 +941,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (Display())
             {
                 AnalysisText = prefix;
-                if (question is null) AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                if (question is null) AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
                 AnalysisStatus = question is not null ? "Asking Copilot..."
                     : comparison is null ? approved.Activity
                     : $"Explaining {approved.FolderCount} folder changes with Copilot...";
@@ -949,16 +949,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             timer.Start();
             var progress = new Progress<string>(text =>
             {
-                if (ReferenceEquals(_analysisCancellation, cts) && !cts.IsCancellationRequested) _pendingAnalysis = text;
+                if (ReferenceEquals(_analysisCancellation, cts) && !cts.IsCancellationRequested) _pendingAnalysis = approved.RestoreProfiles(text);
             });
             sent = true;
-            var (body, questions) = CopilotResponse.SplitFollowUps(await _analyze(approved, progress, cts.Token));
+            var (body, questions) = CopilotResponse.SplitFollowUps(approved.RestoreProfiles(await _analyze(approved, progress, cts.Token)));
             cts.Token.ThrowIfCancellationRequested();
             timer.Stop();
             string text = prefix + body;
             string status = question is not null
                 ? $"Answered from the same {(comparison is not null || wasComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
-                : comparison is null ? $"{approved.Basis} AI-generated; verify before cleaning."
+                : comparison is null ? $"{approved.RestoreProfiles(approved.Basis)} AI-generated; verify before cleaning."
                 : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
             if (ReferenceEquals(_snapshot, snapshot) && approved.Kind is { } kind && (question is null || !wasComparison))
             {

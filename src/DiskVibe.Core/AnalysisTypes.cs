@@ -267,7 +267,7 @@ public static partial class AnalysisPayloadBuilder
     private static AnalysisPayload BuildDistribution(ScanSnapshot snapshot, bool maskProfiles)
     {
         const int TopLevelLimit = 40, ExpandedAreas = 6, SubfolderLimit = 10;
-        var mask = ProfileMask.Create(maskProfiles);
+        var profiles = ProfileMask.Create(maskProfiles, out var mask);
         var root = snapshot.Root;
         var topLevel = BySize(snapshot.Folders.Where(f => f.Parent == root));
         var listed = topLevel.Where(f => f.RecursiveBytes > 0).Take(TopLevelLimit).ToArray();
@@ -303,12 +303,12 @@ public static partial class AnalysisPayloadBuilder
             filesDirectlyInside = DirectFiles(root)
         }, OmitNullJsonOptions);
         int count = areas.Length + areas.Sum(area => area.Shown?.Length ?? 0);
-        return new(DistributionInstructions + Environment.NewLine + json, json, count, maskProfiles) { Kind = AnalysisKind.SpaceDistribution };
+        return new(DistributionInstructions + Environment.NewLine + json, json, count, maskProfiles) { Kind = AnalysisKind.SpaceDistribution, Profiles = profiles };
     }
 
     private static AnalysisPayload BuildCleanup(ScanSnapshot snapshot, bool maskProfiles)
     {
-        var mask = ProfileMask.Create(maskProfiles);
+        var profiles = ProfileMask.Create(maskProfiles, out var mask);
         long total = snapshot.Root.RecursiveBytes;
         var matched = CleanupLocations.Find(snapshot).Where(m => m.Folder.RecursiveBytes > 0)
             .OrderByDescending(m => m.Folder.RecursiveBytes).ThenBy(m => m.Folder.Path, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -332,7 +332,7 @@ public static partial class AnalysisPayloadBuilder
                 shareOfScan = Share(m.Folder.RecursiveBytes, total), fileCount = m.Folder.FileCount, incomplete = m.Folder.Incomplete
             })
         }, OmitNullJsonOptions);
-        return new(CleanupInstructions + Environment.NewLine + json, json, listed.Length, maskProfiles) { Kind = AnalysisKind.CleanupOpportunities };
+        return new(CleanupInstructions + Environment.NewLine + json, json, listed.Length, maskProfiles) { Kind = AnalysisKind.CleanupOpportunities, Profiles = profiles };
     }
 
     private static AnalysisPayload BuildSelectedFolder(ScanSnapshot snapshot, FolderEntry folder, bool maskProfiles)
@@ -341,7 +341,7 @@ public static partial class AnalysisPayloadBuilder
         var top = folder;
         while (top.Parent is { } parent) top = parent;
         if (!ReferenceEquals(top, snapshot.Root)) throw new ArgumentException("The folder does not belong to this scan.", nameof(folder));
-        var mask = ProfileMask.Create(maskProfiles);
+        var profiles = ProfileMask.Create(maskProfiles, out var mask);
         long size = folder.RecursiveBytes;
         var descendants = snapshot.Folders.Where(f => IsWithin(f, folder)).ToArray();
         var subfolders = BySize(descendants.Where(f => f.Parent == folder));
@@ -382,7 +382,8 @@ public static partial class AnalysisPayloadBuilder
         return new(SelectedFolderInstructions + Environment.NewLine + json, json, shown.Length + nested.Length, maskProfiles)
         {
             Kind = AnalysisKind.SelectedFolder,
-            Subject = mask(folder.Path)
+            Subject = mask(folder.Path),
+            Profiles = profiles
         };
     }
 
