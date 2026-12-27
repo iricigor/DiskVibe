@@ -61,6 +61,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Pick an **analysis type** above. **Largest folders** summarizes the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click. Other types show how space is distributed, review common cleanup locations, or look closely at one folder.
 
         Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
+        Listed Git repositories include prepared remote status, metadata paths and measured sizes, never remote URLs.
 
         Turn off automatic summaries to keep a scan local. **Review & summarize** lets you preview the exact message and change privacy options before sending.
         """;
@@ -149,9 +150,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         : (AutomaticAnalysisType.Kind switch
         {
             AnalysisKind.SpaceDistribution => "After each completed scan, sends the space distribution (up to 100 top-level folders and subfolders, with sizes and shares) to Copilot. Profile names masked.",
-            AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 folders in well-known cache, temp, log, download, package and virtual-disk locations, with sizes, to Copilot. Profile names masked.",
+            AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 well-known cleanup locations and Git storage reviews, with sizes, to Copilot. Profile names masked.",
             _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
-        }) + " After the first answer, the other whole-scan insights are fetched in the background. Selected folder sends the open folder when chosen. Turn this off to stop remaining requests.";
+        }) + " Listed repositories include prepared Git status, metadata paths and sizes; remote URLs are not shared."
+            + " After the first answer, the other whole-scan insights are fetched in the background. Selected folder sends the open folder when chosen. Turn this off to stop remaining requests.";
     /// <summary>Analysis types that can run on the scanned data.</summary>
     public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
     public string UnavailableAnalysisTypes
@@ -824,6 +826,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = missing });
         }
         Rows = rows;
+        GitStorageColumn.Visibility = children.Any(f => f.Git is not null) ? Visibility.Visible : Visibility.Collapsed;
         Notify(nameof(Rows));
         // Direct-file bytes are intentionally not fabricated as a navigable folder row.
     }
@@ -1088,7 +1091,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
-        "When Summarize automatically after scanning is enabled, completing a scan sends the selected analysis type first, then obtains the other whole-scan insights in the background. Selecting Selected folder also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
+        "When Summarize automatically after scanning is enabled, completing a scan sends the selected analysis type first, then obtains the other whole-scan insights in the background. Selecting Selected folder also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
+        "Git candidates are found from .git files and directories during scanning, then checked with up to eight local Git processes. No remote is contacted. Git is optional: failed checks show git · unchecked. Git storage is measured only when its metadata directory is in this scan; worktrees may share it. Remote configuration is not proof of backup and does not make .git safe to delete.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
@@ -1308,6 +1312,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 public sealed record FolderRow(FolderEntry Folder, Brush Color)
 {
+    public string GitLabel => Folder.Git?.Label ?? "";
+    public string GitDescription => Folder.Git?.Description ?? "";
+    public bool HasGit => Folder.Git is not null;
+    public Brush GitBackground => GitBadge.Background(Folder.Git?.RemoteStatus ?? GitRemoteStatus.Unchecked);
+    public Brush GitForeground => GitBadge.Foreground(Folder.Git?.RemoteStatus ?? GitRemoteStatus.Unchecked);
+    public long? GitStorageBytes => Folder.Git?.StorageBytes;
+    public string GitStorageLabel => Folder.Git is not { } git ? "" : git.StorageBytes is { } bytes
+        ? ByteSize.Format(bytes) + (git.StorageIncomplete ? " (partial)" : "") + (git.SharedStorage ? " *" : "") : "unknown";
     /// <summary>How the folder changed since the saved scan being compared with; null when not comparing.</summary>
     public FolderChange? Change { get; init; }
     /// <summary>A folder from the saved scan that this scan did not find: removed, or not found because its folder could not be fully read.</summary>

@@ -79,6 +79,30 @@ public sealed class FolderEntry(string path, FolderEntry? parent)
     /// Unlike <see cref="Incomplete"/>, it is not inherited from subfolders.
     /// </summary>
     public bool ListingIncomplete { get; internal set; }
+    internal bool GitCandidate { get; set; }
+    public GitRepositoryInfo? Git { get; internal set; }
+}
+
+public enum GitRemoteStatus { Configured, None, Unchecked }
+
+public sealed record GitRepositoryInfo(GitRemoteStatus RemoteStatus, string? CommonDirectory,
+    long? StorageBytes, bool StorageIncomplete, bool SharedStorage, string? Error)
+{
+    public string Label => RemoteStatus switch
+    {
+        GitRemoteStatus.Configured => "git",
+        GitRemoteStatus.None => "git · local",
+        _ => "git · unchecked"
+    };
+    public string Description => (RemoteStatus switch
+    {
+        GitRemoteStatus.Configured => "Git repository with a configured remote. This is not proof of backup.",
+        GitRemoteStatus.None => "Git repository with no configured remotes. Local history may be irreplaceable.",
+        _ => "Git candidate could not be verified."
+    }) + (StorageBytes is { } bytes ? $"\nGit storage: {ByteSize.Format(bytes)} (logical lengths{(StorageIncomplete ? ", incomplete" : "")})."
+        : "\nGit storage was not measured in this scan.")
+        + (SharedStorage ? "\nShared Git storage; do not add it across repositories." : "")
+        + (Error is null ? "" : "\n" + Error);
 }
 
 public sealed record ScanIssue(string Path, string Reason);

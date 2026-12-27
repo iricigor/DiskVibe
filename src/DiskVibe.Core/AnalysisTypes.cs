@@ -24,8 +24,8 @@ public sealed record AnalysisType(AnalysisKind Kind, string Name, string ShortNa
             "How the scan divides into top-level folders and the main subfolders of the six largest, as shares of the total.",
             "Smaller folders are grouped; logical sizes can differ from the drive's used space."),
         new(AnalysisKind.CleanupOpportunities, "Cleanup opportunities", "Cleanup",
-            "The largest folders in well-known cache, temporary, log, download, package and virtual-disk locations, each with a safe manual step.",
-            "Matched by folder name and location only; contents are not checked, so nothing is confirmed safe to delete."),
+            "The largest folders in well-known cache, temporary, log, download, package and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step.",
+            "Cleanup locations are matched by name and location; Git status is checked locally. Contents and backups are not verified, so nothing is confirmed safe to delete."),
         new(AnalysisKind.SelectedFolder, "Selected folder", "Selected folder",
             "The folder open in the space map: how its subfolders and files divide it, and its largest nested folders.",
             "Open a folder below the scan root first; individual files are not listed."),
@@ -88,6 +88,9 @@ internal static class CleanupLocations
     private static readonly Category VirtualDisks = new("Containers and virtual machines",
         "Virtual disks of containers, WSL distributions, emulators or VMs, which grow and rarely shrink on their own.",
         "Remove unused images, distributions or VMs in the owning tool; never delete virtual disk files directly.");
+    private static readonly Category GitRepositories = new("Git repository storage review",
+        "Project files and Git history; configured remotes do not prove a backup or make history disposable.",
+        "Review Git storage and preserve local changes, commits, branches and stashes before considering archiving an unused project.");
 
     /// <summary>Exact locations relative to the volume root; "*" is a wildcard within one folder name.</summary>
     private static readonly (string[] Segments, Category Category)[] Locations =
@@ -150,8 +153,11 @@ internal static class CleanupLocations
     {
         var matches = new Dictionary<FolderEntry, Category>();
         foreach (var folder in snapshot.Folders)
-            if (folder.Parent is not null && Match(folder.Path, snapshot.Volume.Root) is { } category)
-                matches[folder] = category;
+            if (folder.Parent is not null)
+            {
+                if (folder.Git is not null) matches[folder] = GitRepositories;
+                else if (Match(folder.Path, snapshot.Volume.Root) is { } category) matches[folder] = category;
+            }
         var outermost = new List<(FolderEntry, Category)>();
         foreach (var (folder, category) in matches)
         {
@@ -211,6 +217,7 @@ public static partial class AnalysisPayloadBuilder
         Analysis type: Cleanup opportunities. DiskVibe matched folder names and locations against well-known caches, temporary
         files, logs, downloads, package caches and virtual disks. Contents were not inspected, so nothing is confirmed disposable
         and matchedSize is not a reclaimable amount. Candidates never overlap.
+        Git repository candidates are storage reviews, not disposable caches: use their prepared git fields and category safeStep.
         Write a short, skimmable Markdown answer, under 170 words before the follow-up questions:
         1. First line, no heading: the scan result, free space and what the matched locations hold, for example
            "**Scan complete** · 24.7 GiB free (49%) · 9.8 GiB in 23 matched locations". If the status is incomplete, say so briefly.
@@ -291,10 +298,11 @@ public static partial class AnalysisPayloadBuilder
             {
                 path = mask(area.Folder.Path), size = Size(area.Folder.RecursiveBytes),
                 share = Share(area.Folder.RecursiveBytes, root.RecursiveBytes), fileCount = area.Folder.FileCount, incomplete = area.Folder.Incomplete,
+                git = GitBlock(area.Folder, mask),
                 subfolders = area.Shown is { Length: > 0 } shown ? shown.Select(f => new
                 {
                     path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, area.Folder.RecursiveBytes),
-                    fileCount = f.FileCount, incomplete = f.Incomplete
+                    fileCount = f.FileCount, incomplete = f.Incomplete, git = GitBlock(f, mask)
                 }) : null,
                 otherFolders = area.Subfolders is null ? null : Remainder(area.Subfolders.Except(area.Shown!), area.Folder.RecursiveBytes),
                 filesDirectlyInside = area.Subfolders is null ? null : DirectFiles(area.Folder)
@@ -329,7 +337,8 @@ public static partial class AnalysisPayloadBuilder
             candidates = listed.Select(m => new
             {
                 path = mask(m.Folder.Path), category = m.Category.Name, size = Size(m.Folder.RecursiveBytes),
-                shareOfScan = Share(m.Folder.RecursiveBytes, total), fileCount = m.Folder.FileCount, incomplete = m.Folder.Incomplete
+                shareOfScan = Share(m.Folder.RecursiveBytes, total), fileCount = m.Folder.FileCount, incomplete = m.Folder.Incomplete,
+                git = GitBlock(m.Folder, mask)
             })
         }, OmitNullJsonOptions);
         return new(CleanupInstructions + Environment.NewLine + json, json, listed.Length, maskProfiles) { Kind = AnalysisKind.CleanupOpportunities, Profiles = profiles };
@@ -364,19 +373,19 @@ public static partial class AnalysisPayloadBuilder
             folder = new
             {
                 path = mask(folder.Path), size = Size(size), shareOfScan = Share(size, snapshot.Root.RecursiveBytes),
-                fileCount = folder.FileCount, incomplete = folder.Incomplete
+                fileCount = folder.FileCount, incomplete = folder.Incomplete, git = GitBlock(folder, mask)
             },
             subfolders = shown.Select(f => new
             {
                 path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
-                fileCount = f.FileCount, incomplete = f.Incomplete
+                fileCount = f.FileCount, incomplete = f.Incomplete, git = GitBlock(f, mask)
             }),
             otherFolders = Remainder(subfolders.Except(shown), size),
             filesDirectlyInside = DirectFiles(folder),
             largestNested = nested.Select(f => new
             {
                 path = mask(f.Path), size = Size(f.RecursiveBytes), share = Share(f.RecursiveBytes, size),
-                fileCount = f.FileCount, incomplete = f.Incomplete, includedIn = IncludedIn(f)
+                fileCount = f.FileCount, incomplete = f.Incomplete, includedIn = IncludedIn(f), git = GitBlock(f, mask)
             })
         }, OmitNullJsonOptions);
         return new(SelectedFolderInstructions + Environment.NewLine + json, json, shown.Length + nested.Length, maskProfiles)

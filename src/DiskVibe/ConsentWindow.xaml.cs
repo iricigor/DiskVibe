@@ -5,7 +5,7 @@ namespace DiskVibe;
 
 public partial class ConsentWindow : Window
 {
-    private const string NotSent = "No file contents, individual file names, or skipped-path error details are sent.";
+    private const string NotSent = "Prepared Git status, metadata paths and measured sizes are included for listed repositories; remote names and URLs are not sent. No file contents, individual file names, or skipped-path error details are sent.";
     private readonly Func<bool, bool, AnalysisPayload> _build;
     private AnalysisPayload? _previewPayload;
     public AnalysisPayload? ApprovedPayload { get; private set; }

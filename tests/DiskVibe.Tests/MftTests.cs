@@ -9,6 +9,18 @@ namespace DiskVibe.Tests;
 
 public sealed class MftTests
 {
+    [Fact]
+    public async Task MftKeepsGitFileCandidatesWithoutRetainingOtherFileNames()
+    {
+        using var disk = new TestVolume();
+        disk.Write(16, Record(16, true, [Name(5, "project")]));
+        disk.Write(20, Record(20, false, [Name(16, ".git"), Resident(0x80, "gitdir: somewhere"u8.ToArray())]));
+        var scan = await Scan(disk);
+        Assert.True(Assert.Single(scan.Folders, f => f.Name == "project").GitCandidate);
+        Assert.False(scan.Root.GitCandidate);
+        Assert.Equal(17, scan.Root.RecursiveBytes);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

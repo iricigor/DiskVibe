@@ -345,12 +345,29 @@ public sealed class NativeUiTests
                         new("Empty", 0, Brushes.Gray, null)
                     ]);
                     map.Measure(new Size(700, 300));
+                    large.Git = new(GitRemoteStatus.Configured, @"Q:\project\.git", 10, false, false, null);
+                    small.Git = new(GitRemoteStatus.None, null, null, false, false, null);
+                    Assert.Equal("git", new FolderRow(large, Brushes.Teal).GitLabel);
+                    var localRow = new FolderRow(small, Brushes.Teal);
+                    Assert.Equal("git · local", localRow.GitLabel);
+                    Assert.Equal(Brushes.LightGray, localRow.GitBackground);
+                    Assert.Contains("no configured remotes", localRow.GitDescription);
+                    Assert.Equal("unknown", localRow.GitStorageLabel);
                     map.Arrange(new Rect(0, 0, 700, 300));
                     // Inspect the recorded drawing rather than rasterized pixels, which are blank while the desktop is locked.
                     var drawing = VisualTreeHelper.GetDrawing(map);
                     Assert.NotNull(drawing);
                     Assert.InRange(drawing.Bounds.Width, 690, 700);
                     Assert.InRange(drawing.Bounds.Height, 290, 300);
+                    static IEnumerable<Drawing> Drawings(Drawing drawing)
+                    {
+                        yield return drawing;
+                        if (drawing is DrawingGroup group)
+                            foreach (var child in group.Children)
+                                foreach (var nested in Drawings(child)) yield return nested;
+                    }
+                    Assert.Contains(Drawings(drawing).OfType<GeometryDrawing>(), d => d.Brush == Brushes.RoyalBlue);
+                    Assert.Contains(Drawings(drawing).OfType<GeometryDrawing>(), d => d.Brush == Brushes.LightGray);
                     Assert.Same(large, map.FolderAt(new Point(100, 150)));
                     Assert.Same(small, map.FolderAt(new Point(480, 150)));
                     Assert.Same(snapshot.Root, map.FolderAt(new Point(100, 10)));

@@ -47,6 +47,8 @@ public static class ComparisonPayloadBuilder
         var current = comparison.Current;
         var baseline = comparison.Baseline;
         var changes = comparison.LargestChanges;
+        var changedPaths = changes.Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var currentFolders = current.Folders.Where(f => changedPaths.Contains(f.Path)).ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
         var json = JsonSerializer.Serialize(new
         {
             drive = new
@@ -83,6 +85,7 @@ public static class ComparisonPayloadBuilder
             {
                 path = mask(change.Path), before = change.BeforeText(invariant), after = change.AfterText(invariant),
                 change = change.ChangeText(invariant), status = change.StatusText, incomplete = change.Incomplete,
+                git = currentFolders.TryGetValue(change.Path, out var folder) ? AnalysisPayloadBuilder.GitBlock(folder, mask) : null,
                 includedIn = changes.Where(parent => AnalysisPayloadBuilder.IsDescendant(parent.Path, change.Path))
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })
