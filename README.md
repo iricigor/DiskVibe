@@ -7,8 +7,8 @@ Scan and explore locally, then optionally ask GitHub Copilot for reviewable clea
 
 Download Windows x64 `DiskVibe.exe` from the [latest GitHub release](https://github.com/iricigor/DiskVibe/releases/latest)
 and double-click it, or use `DiskVibe-Setup-win-x64.exe` for a per-user installation with a Start menu shortcut
-and an optional desktop shortcut. Both executables carry the DiskVibe icon; the installer needs no administrator
-rights. No installer, terminal or app account is required for disk browsing.
+and an optional desktop shortcut. Both executables carry the DiskVibe icon; the installer follows Windows'
+light/dark appearance and needs no administrator rights. No installer, terminal or app account is required for disk browsing.
 
 Use **Updates** in the title bar from either the drives or results page to check the latest stable
 GitHub release, see your installed version, or open the releases page. Nothing is checked or installed
@@ -50,12 +50,19 @@ builds also consume run numbers. The app and installer share that version. A fai
 the release, and PRs never receive release write permissions. A manual workflow run on `main` can also publish;
 rerunning the same workflow updates the same release assets instead of creating another release.
 
-The installer definition is `packaging\DiskVibe.iss`, compiled with Inno Setup 6.6.1. To build it locally after
-publishing the app to `artifacts\DiskVibe`, run:
+The installer definition is `packaging\DiskVibe.iss` and requires Inno Setup 6.7.4 or later. It reuses
+`src\DiskVibe\Assets\DiskVibe.ico` directly for setup branding; no icon generation or staging is needed.
+To build it locally after publishing the app to `artifacts\DiskVibe`, run:
 
 ```powershell
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.1.0 .\packaging\DiskVibe.iss
+if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed." }
 ```
+
+CI downloads Inno Setup **6.7.4** from the official GitHub release, verifies its pinned SHA-256 checksum
+and Authenticode signature, installs it portably, and uses that exact compiler rather than a preinstalled
+runner version. Compiler upgrades require updating both the download URL and checksum.
+This verifies the compiler download; it does not code-sign DiskVibe or remove SmartScreen warnings.
 
 The installer is written to `artifacts\release`. Releases are unsigned; Windows may show a SmartScreen
 warning. Installation does not install or sign in to Copilot, and uninstalling does not remove saved scan history.

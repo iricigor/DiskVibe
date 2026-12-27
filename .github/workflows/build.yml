@@ -34,15 +34,23 @@ jobs:
         with:
           name: DiskVibe-win-x64
           path: artifacts\DiskVibe
-      - name: Install Inno Setup
+      - name: Install pinned Inno Setup
         shell: pwsh
+        env:
+          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+          INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
         run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
-          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_6_1/innosetup-6.6.1.exe' -OutFile $installer
+          $ErrorActionPreference = 'Stop'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup SHA-256 mismatch: $hash" }
           if ((Get-AuthenticodeSignature $installer).Status -ne 'Valid') { throw "Invalid Inno Setup signature." }
           $compilerDirectory = Join-Path $env:RUNNER_TEMP 'inno'
           $setup = Start-Process $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/PORTABLE=1', '/NOICONS', "/DIR=`"$compilerDirectory`"" -PassThru -Wait
           if ($setup.ExitCode -ne 0) { throw "Inno Setup installation failed: $($setup.ExitCode)" }
+          $compiler = Join-Path $compilerDirectory 'ISCC.exe'
+          if (!(Test-Path -Path $compiler -PathType Leaf)) { throw "Inno Setup compiler not found: $compiler" }
       - name: Build installer and stage standalone executable
         shell: pwsh
         run: |
