@@ -12,6 +12,25 @@ public sealed class PayloadTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     [Fact]
+    public void PreparedGitMetadataIsMaskedAndUnknownStorageIsNotZero()
+    {
+        var snapshot = Synthetic(@"C:\", [( @"C:\Users\alice\project", 100L )]);
+        var repo = Assert.Single(snapshot.Folders, f => f.Name == "project");
+        repo.Git = new(GitRemoteStatus.Unchecked, @"C:\Users\alice\shared\.git", null, false, true,
+            "private-url-and-error-must-not-be-shared");
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        Assert.DoesNotContain("alice", payload.Prompt);
+        Assert.DoesNotContain("private-url-and-error", payload.Prompt);
+        using var json = JsonDocument.Parse(payload.SnapshotJson);
+        var git = json.RootElement.GetProperty("folders").EnumerateArray()
+            .Single(f => f.GetProperty("path").GetString()!.EndsWith("\\project")).GetProperty("git");
+        Assert.Equal("unchecked", git.GetProperty("remoteStatus").GetString());
+        Assert.Equal(JsonValueKind.Null, git.GetProperty("storageSize").ValueKind);
+        Assert.False(git.GetProperty("backupVerified").GetBoolean());
+        Assert.True(git.GetProperty("sharedStorage").GetBoolean());
+    }
+
+    [Fact]
     public async Task PayloadIsBoundedSortedRootExcludedAndEstimatesExactApprovedMessage()
     {
         for (int i = 1; i <= 105; i++)

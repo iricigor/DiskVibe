@@ -70,7 +70,9 @@ public sealed class SpaceMap : FrameworkElement
         _hovered = target;
         Cursor = target?.Folder is null ? Cursors.Arrow : Cursors.Hand;
         ToolTip = target is null ? null
-            : $"{target.Label}\n{ByteSize.Format(target.Tile.Bytes)} (logical bytes)" + (target.Folder is null ? "" : "\nClick to open");
+            : $"{target.Label}\n{ByteSize.Format(target.Tile.Bytes)} (logical bytes)"
+                + (target.Tile.Folder?.Git is { } git ? "\n" + git.Description : "")
+                + (target.Folder is null ? "" : "\nClick to open");
         using var dc = _overlay.RenderOpen();
         if (target is not null)
         {
@@ -102,7 +104,8 @@ public sealed class SpaceMap : FrameworkElement
             var color = tile.Color is SolidColorBrush solid ? solid.Color : System.Windows.Media.Colors.SlateGray;
             dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(105, color.R, color.G, color.B)), null, rect, 6, 6);
             _hitTargets.Add(new(rect, tile, tile.Folder, label));
-            var header = Text($"{tile.Name}  {ByteSize.Format(tile.Bytes)}", 12, LabelBrush, rect.Width - 16, dpi);
+            double badgeWidth = DrawGitBadge(dc, tile.Folder?.Git, rect, dpi);
+            var header = Text($"{tile.Name}  {ByteSize.Format(tile.Bytes)}", 12, LabelBrush, rect.Width - 16 - badgeWidth, dpi);
             header.SetFontWeight(FontWeights.SemiBold, 0, tile.Name.Length);
             dc.PushClip(new RectangleGeometry(rect));
             dc.DrawText(header, new Point(rect.X + 8, rect.Y + (HeaderHeight - header.Height) / 2 + 1));
@@ -121,12 +124,25 @@ public sealed class SpaceMap : FrameworkElement
         _hitTargets.Add(new(rect, tile, target, label));
         if (rect.Width < 44 || rect.Height < 22) return;
         dc.PushClip(new RectangleGeometry(rect));
-        var name = Text(tile.Name, fontSize, TileText, rect.Width - 14, dpi);
+        double badgeWidth = DrawGitBadge(dc, tile.Folder?.Git, rect, dpi);
+        var name = Text(tile.Name, fontSize, TileText, rect.Width - 14 - badgeWidth, dpi);
         name.SetFontWeight(FontWeights.SemiBold);
         dc.DrawText(name, new Point(rect.X + 7, rect.Y + 5));
         if (rect.Height >= fontSize * 3.3)
             dc.DrawText(Text(ByteSize.Format(tile.Bytes), fontSize - 1, TileText, rect.Width - 14, dpi), new Point(rect.X + 7, rect.Y + 7 + name.Height));
         dc.Pop();
+    }
+
+    private static double DrawGitBadge(DrawingContext dc, GitRepositoryInfo? git, Rect rect, double dpi)
+    {
+        if (git is null) return 0;
+        var label = Text(git.Label, 10, GitBadge.Foreground(git.RemoteStatus), 100, dpi);
+        double width = label.Width + 10;
+        if (rect.Width < width + 65 || rect.Height < 22) return 0;
+        var badge = new Rect(rect.Right - width - 5, rect.Top + 3, width, 16);
+        dc.DrawRoundedRectangle(GitBadge.Background(git.RemoteStatus), null, badge, 4, 4);
+        dc.DrawText(label, new Point(badge.X + 5, badge.Y + 1));
+        return width + 6;
     }
 
     /// <summary>Balanced binary split: halves the list by bytes and divides the longer side, keeping tiles near square.</summary>
@@ -136,6 +152,7 @@ public sealed class SpaceMap : FrameworkElement
         Split(tiles, 0, tiles.Count, bounds, result);
         return result;
     }
+
 
     private static void Split(IReadOnlyList<MapTile> tiles, int start, int count, Rect bounds, List<(MapTile, Rect)> result)
     {

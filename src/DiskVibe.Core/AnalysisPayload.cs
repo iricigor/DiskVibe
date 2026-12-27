@@ -48,6 +48,11 @@ public static partial class AnalysisPayloadBuilder
         installer stores or unknown system files. For caches, containers, VMs and installers, point to the owning
         application's cleanup settings, Windows Storage Sense, or the Recycle Bin for user-owned files.
         Folder names do not prove files are disposable; reclaimable amounts are unknown until verified.
+        Use prepared git data when present: configured remotes are local configuration only, not verified backups.
+        Git storage is a review opportunity, never a reclaimable amount. Never suggest deleting .git or pruning history.
+        Local commits, branches, stashes and uncommitted or untracked files may be irreplaceable even with a remote.
+        Shared Git storage repeats across repositories; count a commonDirectory only once and never add it to its containing folder.
+        Missing Git storage sizes are unknown, not zero. Git checks read repository metadata, not project file contents, and never contact remotes.
         """;
 
     public const string FollowUpGuidance = """
@@ -102,13 +107,22 @@ public static partial class AnalysisPayloadBuilder
             folders = entries.Select(f => new
             {
                 path = mask(f.Path), recursiveSize = Size(f.RecursiveBytes), directSize = Size(f.DirectBytes),
-                fileCount = f.FileCount, incomplete = f.Incomplete,
+                fileCount = f.FileCount, incomplete = f.Incomplete, git = GitBlock(f, mask),
                 includedIn = entries.Where(parent => IsDescendant(parent.Path, f.Path))
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })
         }, JsonOptions);
         return new(Instructions + Environment.NewLine + json, json, entries.Length, maskProfiles) { Kind = AnalysisKind.LargestFolders };
     }
+
+    internal static object? GitBlock(FolderEntry folder, Func<string, string> mask) => folder.Git is not { } git ? null : new
+    {
+        remoteStatus = git.RemoteStatus switch { GitRemoteStatus.Configured => "configured", GitRemoteStatus.None => "none", _ => "unchecked" },
+        commonDirectory = git.CommonDirectory is { } common ? mask(common) : null,
+        storageSize = git.StorageBytes is { } bytes ? Size(bytes) : null,
+        storageIncomplete = git.StorageIncomplete, sharedStorage = git.SharedStorage,
+        backupVerified = false
+    };
 
     private static object DriveBlock(ScanSnapshot snapshot, Func<string, string> mask)
     {

@@ -89,6 +89,14 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
    current folder, independently of the table's name filter.
+   Git repository roots carry a **git** badge in the table and space map when a remote is configured;
+   **git · local** is pale when no remote is configured, and **git · unchecked** means verification failed.
+   A **Git storage** column appears when the folder table contains repositories; `*` marks shared storage.
+   Hover badges or sizes for verification details. Candidates come from `.git` files or directories in
+   the existing scan, with up to eight bounded, read-only Git checks afterward (10-second timeout per command).
+   Git is optional and no remote is contacted. Metadata size is unknown if its directory is outside the scan;
+   worktrees can share the same Git storage, which must not be added repeatedly.
+   A configured remote is not a verified backup; local commits, branches, stashes and working files may be irreplaceable.
 7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
    appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
    total space.
@@ -115,12 +123,16 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
    These explanations stay out of the reading area so the answer receives most of the pane's height.
    Every type is read-only advice; DiskVibe never deletes or changes files.
+   Listed repositories also include prepared Git remote status, metadata paths and measured storage sizes in
+   the approved AI payload, with profile masking applied. Remote names, URLs and verification errors are not shared.
+   Cleanup opportunities include repository storage reviews, not a claim that Git history is disposable.
+   Prompts prohibit deleting `.git` or pruning history and distinguish shared storage and unknown sizes.
 
    | Type | Examines | Limits |
    | --- | --- | --- |
    | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
    | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
-   | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, each with a safe manual step. | Matched by folder name and location only; contents, ages and types are not checked, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed locations (such as Windows Update downloads) are matched. |
+   | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step. | Cleanup locations are matched by name and location; Git status is checked locally, not against the remote. Contents, ages and backups are not verified, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations (such as Windows Update downloads) are matched. |
    | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root, so it runs only from **Review & summarize**; while it is selected, automatic summaries use Largest folders. |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
@@ -228,7 +240,7 @@ is uploaded and no AI is involved.
 
 Standard enumeration lists every folder. On a first scan, the file system has to read folder metadata that is not in
 the Windows cache yet, using many small, scattered reads, so the scanned disk can stay busy up to 100% of the time. That is
-expected, not a fault: DiskVibe reads only directory listings, never file contents. Measured with the monitor on one PC
+expected, not a fault: Standard enumeration reads directory listings, not project file contents; subsequent Git checks read repository metadata only. Measured with the monitor on one PC
 (Standard enumeration; averages of one-second samples; the "repeat" rows rescanned immediately afterwards):
 
 | Drive | Folders / files | Duration | Active time, avg / peak | Read | Write | I/O per s | Response |
@@ -335,11 +347,18 @@ Each type then adds its own selection of folders, never more than 100:
   and files stored directly in a folder (size, share, count) make each level add up to its parent.
   Whole-volume scans also include the volume's used space.
 - **Cleanup opportunities:** up to 100 non-overlapping folders that DiskVibe matched locally, by name and
-  location, to well-known cleanup locations, each with its category, size, share and file count; a
+  location, to well-known cleanup locations or identified as Git repository storage reviews, each with its category, size, share and file count; a
   description and safe manual step for each listed category; and the number and total size of all matches.
 - **Selected folder:** the folder's path, size, share of the scan and file count; up to 40 subfolders with
   their share of the folder and grouped remainders; files stored directly in it; and up to 60 deeper folders
   with `includedIn`.
+
+Listed repositories in every analysis and current comparison rows include prepared `git` data:
+remote status (`configured`, `none`, or `unchecked`), profile-masked common metadata directory, measured
+logical storage size (unknown when not scanned), incomplete and shared-storage flags, and `backupVerified: false`.
+No remote names, URLs or Git error details are included. These details are prepared before the AI request,
+not discovered by Copilot; shared storage must not be summed across repositories or added to a containing folder.
+Git metadata is not persisted in scan history, so comparisons describe current Git status, not historical changes to it.
 
 A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
 masking and root choices), the name of its analysis type, the question, and up to 6,000 characters of the

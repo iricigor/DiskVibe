@@ -458,6 +458,7 @@ public sealed class NtfsMftScanner
                 {
                     var parent = Resolve(_names.Entries[i].Parent);
                     if (parent is null) continue;
+                    if (_names.Chars(i).Equals(".git", StringComparison.OrdinalIgnoreCase)) parent.GitCandidate = true;
                     if (selected is null)
                     {
                         selected = parent;

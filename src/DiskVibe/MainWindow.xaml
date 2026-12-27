@@ -425,14 +425,25 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Grid>
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                 <Border Width="8" Height="8" CornerRadius="2" Background="{Binding Color}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis"/>
+                                                <Border Grid.Column="2" CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
+                                                        Background="{Binding GitBackground}" ToolTip="{Binding GitDescription}"
+                                                        Visibility="{Binding HasGit, Converter={StaticResource VisibleWhenTrue}}">
+                                                    <TextBlock Text="{Binding GitLabel}" Foreground="{Binding GitForeground}" FontSize="11"
+                                                               AutomationProperties.HelpText="{Binding GitDescription}"/>
+                                                </Border>
                                             </Grid>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Recursive" Binding="{Binding RecursiveLabel}" SortMemberPath="RecursiveBytes" Width="100"/>
+                                <DataGridTemplateColumn x:Name="GitStorageColumn" Header="Git storage" Width="100" SortMemberPath="GitStorageBytes" Visibility="Collapsed">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate><TextBlock Text="{Binding GitStorageLabel}" ToolTip="{Binding GitDescription}"/></DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn x:Name="BeforeColumn" Header="Before" Binding="{Binding BeforeLabel}" SortMemberPath="BeforeBytes" Width="95" Visibility="Collapsed"/>
                                 <DataGridTextColumn x:Name="ChangeColumn" Header="Change" Binding="{Binding ChangeLabel}" SortMemberPath="ChangeBytes" Width="150" Visibility="Collapsed"/>
                                 <DataGridTextColumn x:Name="DirectColumn" Header="Direct" Binding="{Binding DirectLabel}" SortMemberPath="DirectBytes" Width="95"/>
