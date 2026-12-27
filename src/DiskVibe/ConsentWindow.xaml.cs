@@ -20,7 +20,7 @@ public partial class ConsentWindow : Window
         $"Drive: {snapshot.Volume.Root}  |  Scope: {snapshot.Scope}\nSnapshot: {snapshot.CapturedAt:g}  |  {snapshot.Method}",
         folder is null ? $"Analysis: {type.Name}" : $"Analysis: {type.Name}  |  Folder: {folder.Path}",
         $"{type.Examines} {type.Limits} {NotSent}" +
-        (question is null ? "" : " Your question is also sent exactly as typed; profile masking applies only to scan data."),
+        (question is null ? "" : " Your question is also sent; known profile paths use the same aliases as the scan. Other text is not anonymized."),
         (mask, includeRoot) =>
         {
             var basis = AnalysisPayloadBuilder.Build(snapshot, type.Kind, mask, includeRoot, folder);

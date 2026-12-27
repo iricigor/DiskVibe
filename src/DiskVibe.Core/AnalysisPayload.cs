@@ -9,6 +9,12 @@ namespace DiskVibe.Core;
 
 public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int FolderCount, bool Masked)
 {
+    [JsonIgnore]
+    internal ProfileMask? Profiles { get; init; }
+
+    /// <summary>Restores known profile aliases locally, without changing the approved message.</summary>
+    public string RestoreProfiles(string text) => Profiles?.Restore(text) ?? text;
+
     /// <summary>
     /// The analysis type the message was built for, or null for other messages, such as a scan comparison.
     /// Follow-ups keep the type of the analysis they continue.
@@ -100,7 +106,7 @@ public static partial class AnalysisPayloadBuilder
     /// <summary>The Largest folders analysis: up to 100 folders by recursive size.</summary>
     public static AnalysisPayload Build(ScanSnapshot snapshot, bool maskProfiles, bool includeRoot = false)
     {
-        var mask = ProfileMask.Create(maskProfiles);
+        var profiles = ProfileMask.Create(maskProfiles, out var mask);
         var entries = snapshot.Folders
             .Where(f => includeRoot || f.Parent is not null)
             .OrderByDescending(f => f.RecursiveBytes)
@@ -121,7 +127,7 @@ public static partial class AnalysisPayloadBuilder
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })
         }, JsonOptions);
-        return new(Instructions + Environment.NewLine + json, json, entries.Length, maskProfiles) { Kind = AnalysisKind.LargestFolders };
+        return new(Instructions + Environment.NewLine + json, json, entries.Length, maskProfiles) { Kind = AnalysisKind.LargestFolders, Profiles = profiles };
     }
 
     private static object DriveBlock(ScanSnapshot snapshot, Func<string, string> mask)
@@ -161,6 +167,8 @@ public static partial class AnalysisPayloadBuilder
         if (question.Length > MaxQuestionLength)
             throw new ArgumentException($"Questions must be at most {MaxQuestionLength} characters.", nameof(question));
         question = question.Trim();
+        earlierAnswer = basis.Profiles?.MaskKnownProfiles(earlierAnswer) ?? earlierAnswer;
+        question = basis.Profiles?.MaskKnownProfiles(question) ?? question;
         string recent = earlierAnswer.Length > 6000 ? earlierAnswer[^6000..] : earlierAnswer;
         // Messages that are not an analysis type, such as a scan comparison, describe themselves in their JSON.
         string analysis = basis.Type is { } type ? $" The snapshot comes from a \"{type.Name}\" analysis: {type.Examines}" : "";
@@ -182,7 +190,7 @@ public static partial class AnalysisPayloadBuilder
             SNAPSHOT:
             {basis.SnapshotJson}
             """;
-        return new(prompt, basis.SnapshotJson, basis.FolderCount, basis.Masked) { Kind = basis.Kind, Subject = basis.Subject };
+        return new(prompt, basis.SnapshotJson, basis.FolderCount, basis.Masked) { Kind = basis.Kind, Subject = basis.Subject, Profiles = basis.Profiles };
     }
 
     public static bool IsDescendant(string parent, string child)

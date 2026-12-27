@@ -547,7 +547,7 @@
                                     <TextBox x:Name="QuestionInput" Text="{Binding QuestionText, UpdateSourceTrigger=PropertyChanged}"
                                              MaxLength="2000" IsEnabled="{Binding CanAnalyze}" Padding="8,3"
                                              AutomationProperties.Name="Disk analysis question"
-                                             ToolTip="Disk-analysis questions only. Your text is sent as typed. The first question previews scan data; later questions reuse the shared data."/>
+                                             ToolTip="Disk-analysis questions only. Known profile paths are masked; other text is not anonymized. The first question previews scan data; later questions reuse the shared data."/>
                                     <TextBlock Text="Ask about disk usage or safe cleanup" FontSize="11" Margin="9,0"
                                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                                IsHitTestVisible="False" TextTrimming="CharacterEllipsis">

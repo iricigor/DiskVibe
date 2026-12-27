@@ -119,7 +119,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
    (up to 2,000 characters). Before the first answer, the selected analysis type's scan data and your question
    are previewed for approval; later questions reuse only the already-shared snapshot, including comparisons.
-   Questions are sent as typed: profile masking applies to scan data, not text you enter.
+   Known profile paths in questions use the same masking aliases as the scan; other text you enter is not anonymized.
    A replacement system prompt restricts all AI requests to disk analysis and safe manual cleanup,
    instructs Copilot to refuse unrelated requests, and treats paths and earlier answers as untrusted data.
    This is an instruction to the model, not a guarantee of perfect topic filtering; AI answers still require review.
@@ -401,8 +401,10 @@ characters per token; it is **not** a billing quote or an exact tokenizer count.
 The runtime also supplies a fixed read-only system instruction and protocol/authentication metadata.
 
 Profile masking is enabled by default for names beneath `\Users\`, case-insensitively.
-Aliases are consistent within a message and distinct between profiles. **This is not
-anonymization:** other sensitive folder names, custom profile locations, drive identifiers
+Aliases are consistent within a message and distinct between profiles. DiskVibe keeps the mapping locally
+and restores profile names in displayed answers and suggested follow-up questions. Follow-ups mask those
+names again in the question and earlier answer before sending; the approved JSON stays unchanged.
+**This is not anonymization:** other sensitive folder names, custom profile locations, drive identifiers
 and sizes remain visible. Automatic summaries always mask profiles and exclude the root.
 For manual requests, review the entire preview before confirming. Changing a privacy control
 regenerates the preview; confirming freezes that exact version.

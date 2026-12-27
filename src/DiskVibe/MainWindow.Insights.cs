@@ -60,7 +60,7 @@ public partial class MainWindow
         _conversationPayload = insight.Payload;
         _conversationIsComparison = false;
         AnalysisText = insight.Text;
-        AnalysisCaption = insight.Payload.Title;
+        AnalysisCaption = insight.Payload.RestoreProfiles(insight.Payload.Title);
         AnalysisStatus = insight.Status;
         FollowUps.Clear();
         foreach (var question in insight.Questions) FollowUps.Add(question);
@@ -101,9 +101,9 @@ public partial class MainWindow
                 try
                 {
                     var (body, questions) = CopilotResponse.SplitFollowUps(
-                        await _analyze(payload, new Progress<string>(), request.Token));
+                        payload.RestoreProfiles(await _analyze(payload, new Progress<string>(), request.Token)));
                     request.Token.ThrowIfCancellationRequested();
-                    insight = new(payload, body, questions, $"{payload.Basis} AI-generated; verify before cleaning.");
+                    insight = new(payload, body, questions, $"{payload.RestoreProfiles(payload.Basis)} AI-generated; verify before cleaning.");
                 }
                 catch (OperationCanceledException) when (cts.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException
