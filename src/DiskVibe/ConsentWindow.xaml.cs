@@ -31,6 +31,7 @@ public partial class ConsentWindow : Window
         $"This scan: {comparison.Current.CapturedAt.LocalDateTime:g}  |  {comparison.Current.Method}",
         "Analysis: Changes since the saved scan",
         $"Up to {ScanComparison.DefaultLargestChanges} folders with the largest size changes between the two scans, both scans' totals, and any warnings about comparing them. " +
+        $"The summary checks all saved folders and up to {ScanComparison.NewFolderCandidateLimit} largest current folders not recorded before. " +
         NotSent,
         // A comparison reports the root's change in its totals, so there is no root entry to include.
         (mask, _) => ComparisonPayloadBuilder.Build(comparison, mask), offerRoot: false)
