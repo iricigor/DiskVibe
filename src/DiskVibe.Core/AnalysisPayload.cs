@@ -22,16 +22,17 @@ public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int Fol
     public AnalysisKind? Kind { get; init; }
     /// <summary>The masked folder a <see cref="AnalysisKind.SelectedFolder"/> analysis examines; null for analyses of the whole scan.</summary>
     public string? Subject { get; init; }
+    public bool IsStandaloneQuestion { get; init; }
     public AnalysisType? Type => Kind is { } kind ? AnalysisType.Get(kind) : null;
     /// <summary>Names the analysis shown with its result; empty when the message is not an analysis type.</summary>
-    public string Title => Type is not { } type ? "" : Subject is null ? type.Name : $"{type.Name}: {Subject}";
+    public string Title => IsStandaloneQuestion ? "Ask Copilot" : Type is not { } type ? "" : Subject is null ? type.Name : $"{type.Name}: {Subject}";
     /// <summary>Status while Copilot works on this message.</summary>
     public string Activity => Kind switch
     {
         AnalysisKind.SpaceDistribution => "Analyzing the space distribution with Copilot...",
         AnalysisKind.CleanupOpportunities => $"Reviewing {FolderCount} cleanup {(FolderCount == 1 ? "candidate" : "candidates")} with Copilot...",
         AnalysisKind.SelectedFolder => $"Analyzing {Subject} with Copilot...",
-        _ => $"Summarizing {FolderCount} folders with Copilot..."
+        _ => IsStandaloneQuestion ? "Asking Copilot..." : $"Summarizing {FolderCount} folders with Copilot..."
     };
     /// <summary>What an answer to this message was based on.</summary>
     public string Basis => Kind switch
@@ -41,7 +42,7 @@ public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int Fol
         AnalysisKind.CleanupOpportunities => FolderCount == 0 ? "No folders matched well-known cleanup locations."
             : $"Based on {FolderCount} {(FolderCount == 1 ? "folder" : "folders")} matched by name and location; contents were not inspected.",
         AnalysisKind.SelectedFolder => $"Based on {Subject} and {FolderCount} of its subfolders.",
-        _ => $"Based on {FolderCount} folders."
+        _ => IsStandaloneQuestion ? "General disk advice; no scan data shared." : $"Based on {FolderCount} folders."
     };
     public int Utf8Bytes => Encoding.UTF8.GetByteCount(Prompt);
     public int ApproximateTokens => (Prompt.Length + 3) / 4;
@@ -50,6 +51,25 @@ public sealed record AnalysisPayload(string Prompt, string SnapshotJson, int Fol
 public static partial class AnalysisPayloadBuilder
 {
     public const int MaxQuestionLength = 2000;
+
+    /// <summary>A disk question without a scan shares only the user's typed text.</summary>
+    public static AnalysisPayload Question(string question)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(question);
+        if (question.Length > MaxQuestionLength)
+            throw new ArgumentException($"Questions must be at most {MaxQuestionLength} characters.", nameof(question));
+        return new($"""
+            You are a read-only Windows storage advisor. Answer the user's disk-analysis question concisely in Markdown.
+            No scan data was supplied. Do not invent information about the user's files or drive.
+            Say when a local scan would be needed to answer. You have no tools and must never execute actions.
+            {Safety}
+            End with "## Follow-up questions" and exactly 3 short new questions as bullets.
+            {FollowUpGuidance}
+
+            QUESTION:
+            {question.Trim()}
+            """, "{}", 0, false) { IsStandaloneQuestion = true };
+    }
 
     public const string SystemInstructions = """
         You are DiskVibe, a read-only Windows disk-analysis advisor.
@@ -234,7 +254,8 @@ public static partial class AnalysisPayloadBuilder
             SNAPSHOT:
             {basis.SnapshotJson}
             """;
-        return new(prompt, basis.SnapshotJson, basis.FolderCount, basis.Masked) { Kind = basis.Kind, Subject = basis.Subject, Profiles = basis.Profiles };
+        return new(prompt, basis.SnapshotJson, basis.FolderCount, basis.Masked)
+            { Kind = basis.Kind, Subject = basis.Subject, Profiles = basis.Profiles, IsStandaloneQuestion = basis.IsStandaloneQuestion };
     }
 
     public static bool IsDescendant(string parent, string child)

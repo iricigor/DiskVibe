@@ -310,6 +310,26 @@ public sealed class PayloadTests : IDisposable
         Assert.True(followUp.Masked);
     }
 
+    [Fact]
+    public void StandaloneDiskQuestionsNeedNoScanAndFollowUpsKeepThatContext()
+    {
+        var payload = AnalysisPayloadBuilder.Question("  What is Storage Sense?  ");
+        Assert.True(payload.IsStandaloneQuestion);
+        Assert.False(payload.Masked);
+        Assert.Equal("{}", payload.SnapshotJson);
+        Assert.Equal(0, payload.FolderCount);
+        Assert.Null(payload.Kind);
+        Assert.Equal("Ask Copilot", payload.Title);
+        Assert.Contains("What is Storage Sense?", payload.Prompt);
+        Assert.DoesNotContain("SNAPSHOT:", payload.Prompt);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Windows manages temporary files.", "How do I enable it?");
+        Assert.True(followUp.IsStandaloneQuestion);
+        Assert.Equal("{}", followUp.SnapshotJson);
+        Assert.Contains("read-only Windows storage advisor", followUp.Prompt);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(" "));
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(new string('x', 2001)));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" \r\n\t")]

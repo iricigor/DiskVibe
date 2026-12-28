@@ -123,6 +123,13 @@
             </Border>
             <TextBlock Text="{Binding ScanDiskUnavailable}" Visibility="{Binding HasScanDisk, Converter={StaticResource VisibleWhenFalse}}"
                        Style="{StaticResource Muted}" Margin="0,8,0,0"/>
+            <TextBlock Text="{Binding ScanBackingNotice}" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+                        <Style.Triggers><DataTrigger Binding="{Binding ScanBackingNotice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
 
             <!-- A disk that is slow for the user is said here in both views. Changes are announced once by MainWindow, so this is not a live region. -->
             <Border x:Name="PressureNotice" Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1"
@@ -138,7 +145,7 @@
 
             <!-- One line per disk: what its activity means, then a few measurements. -->
             <ItemsControl x:Name="DiskSummaries" ItemsSource="{Binding VisibleDisks}" Focusable="False" Margin="0,6,0,0" Grid.IsSharedSizeScope="True"
-                          AutomationProperties.Name="Disk activity summary, limited to the scanned drive during a scan"
+                          AutomationProperties.Name="Disk activity summary, scanned drive and identified backing disks during a scan"
                           Visibility="{Binding ShowGraphs, Converter={StaticResource VisibleWhenFalse}}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -146,6 +153,7 @@
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="DiskLabel"/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="12" ToolTip="{Binding Details}"/>
                             <WrapPanel Grid.Column="1" Margin="12,0,0,0">
+                                <TextBlock Text="{Binding ScanRole}" FontSize="12" Foreground="{DynamicResource AccentBrush}" Margin="0,0,14,0"/>
                                 <TextBlock Text="{Binding PressureText}" FontSize="12" Style="{StaticResource DiskState}" Margin="0,0,14,0"/>
                                 <TextBlock Text="{Binding Overview}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
                             </WrapPanel>
@@ -172,7 +180,7 @@
                 <TextBlock Text="Last 60 s. Throughput, I/O and response graphs scale independently to their labelled maximum."
                            Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0"/>
                 <ItemsControl x:Name="DiskRows" ItemsSource="{Binding VisibleDisks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
-                              AutomationProperties.Name="Physical disk activity, limited to the scanned drive during a scan" Margin="0,4,0,0"/>
+                              AutomationProperties.Name="Physical disk activity, scanned drive and identified backing disks during a scan" Margin="0,4,0,0"/>
 
                 <TextBlock Text="{Binding ProcessText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
                            ToolTip="This app's own I/O across all drives, from Windows process counters. It includes reads served from the file cache and directory listings (other), so it is not a share of any disk's activity."/>

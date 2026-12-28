@@ -33,6 +33,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private ScanProgress? _scanProgress;
     private string? _throughputHint;
+    private VolumeInfo? _scanningVolume;
+    private bool _scanningFast;
+    private string _scanExplanation = "";
+    private double? _scanEstimatedPercent;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private readonly Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>> _scan;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
@@ -69,7 +73,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         What stands out on this drive, what to review first, and what to check before you act.
 
-        With **Auto-summary** on, a finished scan shares folder paths, sizes and Git status with GitHub Copilot, with profile names masked. Turn it off to keep scans local, or use **Review & summarize** to preview the exact message first.
+        Ask a disk-usage question below, even without scanning. Without a scan, only your typed question and earlier answers are shared.
+
+        With **Auto-summary** on, a finished scan shares folder paths, sizes and Git status with GitHub Copilot, with profile names masked. Comparing also sends a summary of the changes. Turn it off to keep scans and comparisons local, or use **Review & summarize** to preview the exact message first.
         """;
     private const string CopilotUnavailable = "Copilot unavailable. Local browsing is still ready.";
     private const string CopilotStopped = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
@@ -106,7 +112,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         get => _questionText;
         set { _questionText = value; Notify(); Notify(nameof(CanAskQuestion)); }
     }
-    public bool CanAskQuestion => CanAnalyze && (_conversationPayload is not null || CanReview)
+    public bool CanTypeQuestion => CanChooseDrive && !IsAnalyzing;
+    public bool CanAskQuestion => CanTypeQuestion && (!HasSnapshot || _conversationPayload is not null || CanReview)
         && !string.IsNullOrWhiteSpace(QuestionText) && QuestionText.Length <= AnalysisPayloadBuilder.MaxQuestionLength;
     public string MaximizeGlyph => WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
     public string MaximizeLabel => WindowState == WindowState.Maximized ? "Restore" : "Maximize";
@@ -119,12 +126,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
     private bool HasResultsForSelectedDrive => _snapshot is { } scan && SelectedDrive is { } drive
         && string.Equals(drive.Root, scan.Volume.Root, StringComparison.OrdinalIgnoreCase);
+    public bool CanLeaveResults => !IsScanning;
     public bool CanViewResults => !IsScanning && HasResultsForSelectedDrive;
     public bool IsRefreshingScan => IsScanning && HasResultsForSelectedDrive;
     public bool ShowScanResults => !IsScanning || !HasSnapshot || IsRefreshingScan;
     public string ScanResultsTime => ShowScanResults && _snapshot is { } scan ? $"Showing scan from {scan.CapturedAt.LocalDateTime:g}." : "";
     public string BackToDrivesHint => IsScanning ? "Stop scanning and return to all drives" : "Back to all drives";
-    public string ResultsTitle => DisplayVolume?.DisplayName ?? "Drive";
+    public string ResultsTitle => !HasSnapshot && !IsScanning ? "Ask Copilot" : DisplayVolume?.DisplayName ?? "Drive";
     public string ScanHint => CanCancelAnalysis ? "Starts a new read-only scan. Running Copilot requests are cancelled first."
         : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
     /// <summary>Card columns: one per drive, but at least two so a lone drive is not stretched full width.</summary>
@@ -163,7 +171,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 well-known cleanup locations and Git storage reviews, with sizes, to Copilot. Profile names masked.",
             _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
         }) + " Listed repositories include prepared Git status, metadata paths and sizes; remote URLs are not shared."
-            + " After the first answer, the other whole-scan insights are fetched in the background. \"Explain this folder\" sends the folder you choose when you ask for it. Turn this off to stop remaining requests.";
+            + " After the first answer, the other whole-scan insights are fetched in the background. \"Explain this folder\" sends the folder you choose when you ask for it. Comparing also sends both scans' totals and up to 100 masked folder changes for an AI summary. Turn this off to stop remaining requests.";
     /// <summary>Analysis types that can run on the scanned data.</summary>
     public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
     public string UnavailableAnalysisTypes
@@ -248,6 +256,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); Notify(nameof(ScanDetailToolTip)); } }
     /// <summary>The full progress line, plus what the live speed counts while a scan runs.</summary>
     public string ScanDetailToolTip => _throughputHint is null ? ScanDetail : $"{ScanDetail}\n\n{_throughputHint}";
+    public string ScanExplanation { get => _scanExplanation; private set { _scanExplanation = value; Notify(); } }
+    public double ScanEstimatedPercent => _scanEstimatedPercent ?? 0;
+    public bool ScanProgressIndeterminate => _scanEstimatedPercent is null;
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
@@ -385,8 +396,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         Notify(nameof(CanCancelAnalysis));
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
-            nameof(CanViewResults), nameof(IsRefreshingScan), nameof(ShowScanResults), nameof(ScanResultsTime), nameof(BackToDrivesHint), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
-            nameof(CanReview), nameof(ReviewHint), nameof(ExplainHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
+            nameof(CanLeaveResults), nameof(CanViewResults), nameof(IsRefreshingScan), nameof(ShowScanResults), nameof(ScanResultsTime), nameof(BackToDrivesHint), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
+            nameof(CanReview), nameof(ReviewHint), nameof(ExplainHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion), nameof(CanTypeQuestion) }) Notify(name);
         NotifyComparisonState();
     }
 
@@ -456,9 +467,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void Scan_Click(object sender, RoutedEventArgs e) => await StartScanAsync();
 
-    private static async Task<ScanSnapshot> ScanDriveAsync(VolumeInfo selected, bool fast, IProgress<ScanProgress> progress, CancellationToken token)
+    private async Task<ScanSnapshot> ScanDriveAsync(VolumeInfo selected, bool fast, IProgress<ScanProgress> progress, CancellationToken token)
     {
         var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), token);
+        _scanningVolume = volume;
+        if (volume.Media == DriveMedia.Virtual)
+        {
+            var backing = await Task.Run(() => VirtualDiskBackingProbe.Probe(volume.Root), token);
+            Activity.SetScanBacking(backing);
+        }
         return await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, token);
     }
 
@@ -476,6 +493,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Notice = "";
         ShowDrives = false;
         Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
+        _scanningFast = fast;
+        _scanningVolume = selected;
+        ScanExplanation = ScanFeedback.MethodExplanation(selected, fast, _isElevated, _preferFastMode);
+        SetScanEstimate(null);
         try
         {
             _insightCancellation?.Cancel();
@@ -497,6 +518,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 ShowScanProgress(p);
             });
             StartThroughput(fast);
+            ShowScanProgress(new(0, 0, 0, 0, 0, TimeSpan.Zero));
             var snapshot = await _scan(selected, fast, progress, cts.Token);
             // Counting is over, so the speed is removed while the results are prepared.
             StopThroughput();
@@ -538,6 +560,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             // Forget the progress first, so stopping keeps the completion, cancellation or failure text.
             _scanProgress = null;
             StopThroughput();
+            _scanningVolume = null;
+            ScanExplanation = "";
+            SetScanEstimate(outcome == "Completed" ? 100 : null);
             _scanCancellation = null;
             IsScanning = false;
             Activity.EndScan(outcome, completed?.Elapsed);
@@ -563,9 +588,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Shows the latest progress details, with the live speed next to the elapsed time once it is measured.</summary>
     private void ShowScanDetail()
     {
-        if (_scanProgress is not { } p) return;
+        if (_scanProgress is not { } p || _scanningVolume is not { } volume) return;
+        TimeSpan elapsed = _throughputClock.Elapsed > p.Elapsed ? _throughputClock.Elapsed : p.Elapsed;
+        SetScanEstimate(ScanFeedback.EstimatedPercent(volume, p, _scanningFast));
         string speed = _throughput.FoldersPerSecond is null ? "" : $"  /  {_throughput.Text}";
-        ScanDetail = $"{ByteSize.Format(p.Bytes)} found so far  /  {p.Elapsed:mm\\:ss} elapsed{speed}";
+        string estimate = _scanEstimatedPercent is { } percent ? $"  /  about {percent:0}% of used space" : "";
+        ScanDetail = $"{ByteSize.Format(p.Bytes)} found so far{estimate}  /  {elapsed:mm\\:ss} elapsed{speed}";
+        string explanation = ScanFeedback.MethodExplanation(volume, _scanningFast, _isElevated, _preferFastMode);
+        ScanExplanation = elapsed >= TimeSpan.FromSeconds(10)
+            ? $"This scan is taking longer. {explanation} "
+                + (p.Phase == "Checking Git repositories locally" ? "Checking local Git metadata now; folder counting has finished."
+                    : $"Many folders and storage response times can add work; elapsed time alone does not identify the bottleneck. {Activity.ScanLoadExplanation}")
+            : explanation;
+    }
+
+    private void SetScanEstimate(double? percent)
+    {
+        _scanEstimatedPercent = percent;
+        Notify(nameof(ScanEstimatedPercent));
+        Notify(nameof(ScanProgressIndeterminate));
     }
 
     /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
@@ -574,7 +615,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _throughput.Reset();
         _throughputHint = fast
             ? "Speed: folder records read from the MFT per second, updated every second. Resolving folder paths afterwards shows no speed."
-            : "Speed: folders discovered per second, updated every second.";
+            : "Speed: folders discovered per second, updated every second.\n\n" + ScanFeedback.EstimateExplanation;
         Notify(nameof(ScanDetailToolTip));
         _throughputClock.Restart();
         _throughputTimer.Start();
@@ -736,6 +777,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void SetComparison(ScanComparison? comparison)
     {
+        if (!ReferenceEquals(_comparison, comparison) && _analysisIsComparison) _analysisCancellation?.Cancel();
         _comparison = comparison;
         _comparisonSummary = comparison is null ? null : ComparisonSummary.Create(comparison);
         ShowSummary(ComparisonHeadline, _comparisonSummary?.Headline);
@@ -843,7 +885,31 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void CompareWithPrevious_Click(object sender, RoutedEventArgs e)
     {
-        if (CanCompareWithPrevious) await CompareAsync(_previousScan);
+        if (CanCompareWithPrevious) await (ComparisonSummaryTask = CompareAndSummarizeAsync(_previousScan));
+    }
+
+    internal Task ComparisonSummaryTask { get; private set; } = Task.CompletedTask;
+
+    internal async Task CompareAndSummarizeAsync(SavedScanInfo? baseline)
+    {
+        int answerRequest = ++_answerRequest;
+        int request = _comparisonRequest + 1;
+        await CompareAsync(baseline);
+        if (answerRequest != _answerRequest || request != _comparisonRequest || baseline is null || _comparison is not { } comparison
+            || comparison.Baseline.Id != baseline.Id) return;
+        var payload = await Task.Run(() => ComparisonPayloadBuilder.Build(comparison, true));
+        if (_lifetime.IsCancellationRequested || answerRequest != _answerRequest || request != _comparisonRequest
+            || !ReferenceEquals(_comparison, comparison)) return;
+        if (!AutoSummarize && !_comparisonInsights.ContainsKey(payload.Prompt))
+        {
+            if (!IsAnalyzing) AnalysisStatus = "Local changes are ready. Auto-summary is off; use What changed? Ask Copilot for an AI summary.";
+            return;
+        }
+        _analysisCancellation?.Cancel();
+        await _analysisTask;
+        if (answerRequest != _answerRequest || request != _comparisonRequest || !ReferenceEquals(_comparison, comparison) || !CanAnalyze) return;
+        await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(answerRequest == _answerRequest
+            && ReferenceEquals(_comparison, comparison) ? payload : null), comparison: comparison, requireAutomaticSharing: true);
     }
 
     private async void StopComparing_Click(object sender, RoutedEventArgs e) => await CompareAsync(null);
@@ -856,7 +922,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var dialog = new HistoryWindow(_history, current, current is null ? null : _savedScan?.Id) { Owner = this };
         bool compare = dialog.ShowDialog() == true && dialog.SelectedScan is not null;
         await RefreshHistoryAsync();
-        if (compare && current is not null && ReferenceEquals(_snapshot, current)) await CompareAsync(dialog.SelectedScan);
+        if (compare && current is not null && ReferenceEquals(_snapshot, current))
+            await (ComparisonSummaryTask = CompareAndSummarizeAsync(dialog.SelectedScan));
     }
 
     internal void Navigate(FolderEntry folder)
@@ -1063,8 +1130,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void AskQuestion_Click(object sender, RoutedEventArgs e)
     {
-        if (!CanAskQuestion || _snapshot is not { } snapshot) return;
+        if (!CanAskQuestion) return;
         string question = QuestionText.Trim();
+        if (_snapshot is not { } snapshot)
+        {
+            await AskQuestionAsync(question);
+            return;
+        }
         AnalysisPayload? approved = null;
         if (_conversationPayload is null)
         {
@@ -1083,8 +1155,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     internal async Task AskQuestionAsync(string question, AnalysisPayload? approved = null)
     {
-        if (!CanAnalyze || string.IsNullOrWhiteSpace(question) || question.Length > AnalysisPayloadBuilder.MaxQuestionLength) return;
-        if (_conversationPayload is null && approved is null)
+        if (!CanTypeQuestion || string.IsNullOrWhiteSpace(question) || question.Length > AnalysisPayloadBuilder.MaxQuestionLength) return;
+        if (_conversationPayload is null && approved is null && HasSnapshot)
         {
             AnalysisStatus = "Review the question and scan data before sending. Nothing was sent.";
             return;
@@ -1095,13 +1167,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question.Trim());
         }
         else
-            await RunAnalysisAsync(_ => Task.FromResult(approved), question.Trim());
+            await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved ?? AnalysisPayloadBuilder.Question(question)), question.Trim());
+    }
+
+    private void OpenCopilot_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanLeaveResults) return;
+        ShowDrives = false;
+        QuestionInput.Focus();
     }
 
     /// <summary>Asks a suggested follow-up. It resends only the snapshot the conversation already shared, plus the question.</summary>
     internal Task AskFollowUpAsync(string question)
     {
-        if (_conversationPayload is not { } basis || !CanAnalyze || string.IsNullOrWhiteSpace(question)
+        if (_conversationPayload is not { } basis || !CanTypeQuestion || string.IsNullOrWhiteSpace(question)
             || question.Length > AnalysisPayloadBuilder.MaxQuestionLength) return Task.CompletedTask;
         string earlier = _conversation;
         return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question);
@@ -1109,13 +1188,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
     /// <param name="comparison">Set when explaining a comparison with a saved scan rather than summarizing the scan.</param>
-    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null, ScanComparison? comparison = null)
+    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null,
+        ScanComparison? comparison = null, bool requireAutomaticSharing = false)
     {
         if (_analysisCancellation is not null) return Task.CompletedTask;
-        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison);
+        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison, requireAutomaticSharing);
     }
 
-    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question, ScanComparison? comparison)
+    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question,
+        ScanComparison? comparison, bool requireAutomaticSharing)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         cts.CancelAfter(TimeSpan.FromMinutes(3));
@@ -1125,8 +1206,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var key = InsightKey;
         var selectedType = SelectedAnalysisType;
         bool wasComparison = _conversationIsComparison;
+        _analysisIsComparison = comparison is not null || (question is not null && wasComparison);
+        string? comparisonKey = question is not null && wasComparison ? _conversationComparisonKey : null;
         var conversationPayload = _conversationPayload;
         bool Display() => ReferenceEquals(_snapshot, snapshot) && SelectedAnalysisType == selectedType
+            && (comparison is null || ReferenceEquals(_comparison, comparison))
             && (key.Kind != AnalysisKind.SelectedFolder || FocusFolder == key.Folder);
         var previousFollowUps = FollowUps.ToArray();
         FollowUps.Clear();
@@ -1158,12 +1242,35 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 AnalysisStatus = "Automatic summary skipped. Nothing was sent.";
                 return;
             }
+            if (comparison is not null && question is null)
+            {
+                comparisonKey = approved.Prompt;
+                if (_comparisonInsights.TryGetValue(comparisonKey, out var cached))
+                {
+                    if (Display())
+                    {
+                        ShowInsight(cached);
+                        _conversationIsComparison = true;
+                        _conversationComparisonKey = comparisonKey;
+                        AnalysisCaption = $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                        AnswerScope = ChangesScope(comparison);
+                    }
+                    answered = true;
+                    return;
+                }
+                if (requireAutomaticSharing && !AutoSummarize)
+                {
+                    if (Display()) AnalysisStatus = "Local changes are ready. Auto-summary is off; use What changed? Ask Copilot for an AI summary.";
+                    return;
+                }
+            }
             if (Display())
             {
                 AnalysisText = prefix;
                 if (question is null || conversationPayload is null)
                 {
-                    AnalysisCaption = comparison is null ? approved.Type?.Name ?? "" : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                    AnalysisCaption = comparison is null ? approved.IsStandaloneQuestion ? approved.Title : approved.Type?.Name ?? ""
+                        : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
                     AnswerScope = comparison is null ? ScopeOf(approved) : ChangesScope(comparison);
                 }
                 AnalysisStatus = question is not null ? "Asking Copilot..."
@@ -1181,7 +1288,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             timer.Stop();
             string text = prefix + body;
             string status = question is not null
-                ? $"AI-generated; verify before cleaning. Answered from the same {(comparison is not null || wasComparison ? "comparison" : "folder summary")}."
+                ? $"AI-generated; verify before cleaning. Answered from the same {(comparison is not null || wasComparison ? "comparison" : approved.IsStandaloneQuestion ? "conversation (no scan shared)" : "folder summary")}."
                 : comparison is null ? $"AI-generated; verify before cleaning. {approved.RestoreProfiles(approved.Basis)}"
                 : $"AI-generated; verify before cleaning. Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}.";
             if (ReferenceEquals(_snapshot, snapshot) && approved.Kind is { } kind && (question is null || !wasComparison))
@@ -1190,6 +1297,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _insights[(kind, kind == AnalysisKind.SelectedFolder ? key.Folder : null)] = new(basis, text, questions, status);
                 if (AutoSummarize) _insightsEnabled = true;
             }
+            if (ReferenceEquals(_snapshot, snapshot) && comparisonKey is not null)
+                _comparisonInsights[comparisonKey] = new(question is null ? approved : conversationPayload ?? approved, text, questions, status);
             if (Display())
             {
                 _conversation = text;
@@ -1197,6 +1306,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 {
                     _conversationPayload = approved;
                     _conversationIsComparison = comparison is not null;
+                    _conversationComparisonKey = comparisonKey;
                 }
                 AnalysisText = text;
                 foreach (var suggestion in questions) FollowUps.Add(suggestion);
@@ -1237,11 +1347,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             timer.Stop();
             _pendingAnalysis = null;
             _analysisCancellation = null;
+            _analysisIsComparison = false;
             // A failed or cancelled follow-up keeps the earlier suggestions so another can be tried.
             if (!answered && question is not null && Display() && FollowUps.Count == 0)
                 foreach (var suggestion in previousFollowUps) FollowUps.Add(suggestion);
             IsAnalyzing = false;
-            if (answered && comparison is null && (question is null || !wasComparison)) StartInsights();
+            if (answered && !_conversationIsComparison) StartInsights();
         }
     }
 
@@ -1272,11 +1383,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
         "When Auto-summary is on, completing a scan sends the selected analysis first, then obtains the other whole-scan insights in the background. Choosing \"Explain this folder\" also sends the folder you selected or opened. Browsing, selecting folders and \"Show in map\" never send anything. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
         "Git candidates are found from .git files and directories during scanning, then checked with up to eight local Git processes. No remote is contacted. Git is optional: failed checks show git · unchecked. Git storage is measured only when its metadata directory is in this scan; worktrees may share it. Remote configuration is not proof of backup and does not make .git safe to delete.\n\n" +
-        "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
+        "Turn automatic summaries off before scanning to keep the scan local. Comparing also sends both scans' totals and up to 100 masked folder changes when Auto-summary is on; otherwise it stays local until you review a message. Completed comparison answers and conversations are cached for this scan. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. Ask Copilot on This PC also works without a scan: only your typed disk question and earlier answer are sent, with no automatic anonymization. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Total sizes include everything scanned inside a folder. Direct sizes count only the files directly inside it. The map uses non-overlapping immediate children plus direct files. Never add nested total sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. \"What changed? Ask Copilot\" previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
+        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved. Fast MFT scans can include protected folder names. Comparison messages share up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals, never the whole saved history file. \"What changed? Ask Copilot\" lets you preview those messages.\n\n" +
         "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
 
     private void Permissions_Click(object sender, RoutedEventArgs e)

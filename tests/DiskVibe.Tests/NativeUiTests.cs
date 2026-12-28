@@ -357,6 +357,7 @@ public sealed class NativeUiTests
 
                     RunWithDispatcher(() => VerifyFreeTextQuestionsAsync(snapshot, history, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyScanCancellationAsync(snapshot, performanceSettingsPath));
+                    RunWithDispatcher(() => VerifyAutomaticComparisonAsync(snapshot, performanceSettingsPath));
 
                     var map = new SpaceMap();
                     var large = new FolderEntry(Path.Combine(directory, "Large"), snapshot.Root);
@@ -626,7 +627,23 @@ public sealed class NativeUiTests
         {
             main.AutoSummarize = false;
             main.QuestionText = "Why is Cache so large?";
-            Assert.False(main.CanAskQuestion);
+            Assert.True(main.CanAskQuestion);
+            PumpMessages();
+            ((Button)main.FindName("OpenCopilotButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(main.ShowDrives);
+            var standaloneAsk = (Button)main.FindName("AskQuestionButton");
+            standaloneAsk.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var standalone = Assert.Single(sent);
+            Assert.True(standalone.IsStandaloneQuestion);
+            Assert.Equal("{}", standalone.SnapshotJson);
+            Assert.Equal("Ask Copilot", main.AnalysisCaption);
+            Assert.Contains("no scan data shared", main.AnswerScope);
+            await main.AskFollowUpAsync("How can I clear it safely?");
+            Assert.Equal(2, sent.Count);
+            Assert.True(sent[^1].IsStandaloneQuestion);
+            Assert.Equal("{}", sent[^1].SnapshotJson);
+            Assert.Contains("Disk usage answer.", sent[^1].Prompt);
+            sent.Clear();
             main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
                 .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
             PumpMessages();
@@ -685,6 +702,83 @@ public sealed class NativeUiTests
         main.AutoSummarize = false;
         await main.InsightsTask;
         main.AutoSummarize = true;
+    }
+
+    private static async Task VerifyAutomaticComparisonAsync(ScanSnapshot snapshot, string settingsPath)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "DiskVibe-auto-comparison-" + Guid.NewGuid().ToString("N"));
+        var history = new ScanHistoryStore(directory);
+        var sent = new List<AnalysisPayload>();
+        bool block = false;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new MainWindow(async (payload, _, ct) =>
+        {
+            sent.Add(payload);
+            entered.TrySetResult();
+            if (block) await Task.Delay(Timeout.Infinite, ct);
+            return $"Comparison answer {sent.Count}.\n\n## Follow-up questions\n- What grew?";
+        }, refreshDrives: false, history: history, performanceSettingsPath: settingsPath);
+        static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
+            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
+        try
+        {
+            var baseline = history.Save(snapshot)!;
+            var current = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(current, Children(current));
+            await main.RememberScanAsync(current);
+            main.AutoSummarize = false;
+            PumpMessages();
+            FindButton(main, "Compare with previous").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await main.ComparisonSummaryTask;
+            Assert.True(main.IsComparing);
+            Assert.Empty(sent);
+            Assert.Contains("Auto-summary is off", main.AnalysisStatus);
+            main.AutoSummarize = true;
+            await main.CompareAndSummarizeAsync(baseline);
+            var payload = Assert.Single(sent);
+            Assert.StartsWith(ComparisonPayloadBuilder.Instructions, payload.Prompt);
+            Assert.DoesNotContain("private-name", payload.Prompt);
+            Assert.Contains("About the changes since", main.AnswerScope);
+            await main.AskFollowUpAsync("What grew?");
+            Assert.Equal(2, sent.Count);
+            Assert.Equal(payload.SnapshotJson, sent[^1].SnapshotJson);
+            string conversation = main.AnalysisText;
+            string scope = main.AnswerScope;
+            main.AutoSummarize = false;
+            await main.CompareAsync(null);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+            await main.CompareAndSummarizeAsync(baseline);
+            Assert.Equal(2, sent.Count);
+            Assert.Equal(conversation, main.AnalysisText);
+            Assert.Equal(scope, main.AnswerScope);
+            Assert.Single(main.FollowUps);
+
+            var next = current with { CapturedAt = current.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(next, Children(next));
+            main.AutoSummarize = true;
+            block = true;
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var running = main.CompareAndSummarizeAsync(baseline);
+            await entered.Task;
+            Assert.True(main.IsAnalyzing);
+            await main.CompareAsync(null);
+            await running;
+            Assert.False(main.IsAnalyzing);
+            block = false;
+            await main.CompareAndSummarizeAsync(baseline);
+            Assert.Equal(4, sent.Count);
+            Assert.Contains("Comparison answer 4.", main.AnalysisText);
+            // Stopping a completed comparison keeps its answer pinned and does not send anything.
+            await main.CompareAsync(null);
+            Assert.Contains("Comparison answer 4.", main.AnalysisText);
+            Assert.Contains("About the changes since", main.AnswerScope);
+            Assert.Equal(4, sent.Count);
+        }
+        finally
+        {
+            main.Close();
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static async Task VerifyInsightSwitchingAsync(ScanSnapshot snapshot, ScanHistoryStore history, string settingsPath)
@@ -1237,6 +1331,7 @@ public sealed class NativeUiTests
     /// </summary>
     private static async Task VerifyHistoryAndComparisonAsync(MainWindow main, string directory, ScanHistoryStore history, List<AnalysisPayload> sent)
     {
+        main.AutoSummarize = false;
         var volume = new VolumeInfo(Path.GetPathRoot(directory)!, "UI test", "NTFS", 1_000_000, 500_000);
         string cache = Path.Combine(directory, "Users", "private-name", "Cache");
         static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
@@ -1268,6 +1363,7 @@ public sealed class NativeUiTests
         FindButton(main, "Compare with previous").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 300 && !main.IsComparing; i++) await Task.Delay(10);
         Assert.True(main.IsComparing);
+        await main.ComparisonSummaryTask;
         var comparison = main.Comparison!;
         Assert.Equal(saved.Id, comparison.Baseline.Id);
         await main.CompareAsync(null);
