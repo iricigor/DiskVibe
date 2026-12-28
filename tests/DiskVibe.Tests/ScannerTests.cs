@@ -17,6 +17,43 @@ public sealed class ScannerTests : IDisposable
     }
     private VolumeInfo Volume => new(Path.GetPathRoot(_root)!, "Test", "NTFS", 1_000_000, 500_000);
 
+    [Theory]
+    [InlineData((32L << 20) - 1, 32L << 20, false)]
+    [InlineData(32L << 20, 640L << 20, true)]
+    [InlineData(32L << 20, (640L << 20) + 1, false)]
+    [InlineData(64L << 20, 1024L << 20, true)]
+    [InlineData(64L << 20, 2048L << 20, false)]
+    [InlineData((256L << 20) - 1, 1L << 40, false)]
+    [InlineData(256L << 20, 1L << 40, true)]
+    [InlineData(256L << 20, 0, false)]
+    [InlineData(long.MaxValue / 20, long.MaxValue, true)]
+    public void HugeSingleFileRuleUsesWholeScanShareWithAMinimumAndAnAbsoluteAlternative(long bytes, long scannedBytes, bool expected)
+    {
+        var folder = new FolderEntry(_root, null)
+            { DirectBytes = bytes, RecursiveBytes = bytes, DirectFileCount = 1, FileCount = 1 };
+        Assert.Equal(expected, folder.IsSingleHugeFileFolder(scannedBytes));
+    }
+
+    [Fact]
+    public void HugeSingleFileRuleDoesNotMislabelMultipleNestedOrUnknownFiles()
+    {
+        const long bytes = 512L << 20;
+        var folder = new FolderEntry(_root, null)
+            { DirectBytes = bytes, RecursiveBytes = bytes, DirectFileCount = 1, FileCount = 1 };
+        Assert.True(folder.IsSingleHugeFileFolder(bytes));
+        folder.FileCount = 2;
+        Assert.False(folder.IsSingleHugeFileFolder(bytes));
+        folder.FileCount = 1;
+        folder.DirectFileCount = 0;
+        Assert.False(folder.IsSingleHugeFileFolder(bytes));
+        folder.DirectFileCount = 1;
+        folder.RecursiveBytes++;
+        Assert.False(folder.IsSingleHugeFileFolder(bytes + 1));
+        folder.RecursiveBytes = bytes;
+        folder.Incomplete = true;
+        Assert.False(folder.IsSingleHugeFileFolder(bytes));
+    }
+
     [Fact]
     public async Task GitDiscoveryChecksRemotesGitFilesAndSharedStorageWithoutChangingTotals()
     {

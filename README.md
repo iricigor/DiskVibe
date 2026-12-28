@@ -109,7 +109,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    Results open as one workspace: the Copilot answer on the left, and the evidence for it (space map, details of
    the selected folder and folder table) on the right. Drag the divider to resize them; both stay visible.
 6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
-   (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
+   (up to 40, plus aggregated remainders and direct files). When a second-level folder holds more than
+   50% of the entire currently displayed map, it also shows its largest subfolders inside, stopping at
+   the third level. Click a subfolder to open it directly, or a
    frame's header to open that folder. Double-click a row in the compact folder table to drill down. The table
    supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
@@ -118,6 +120,15 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    its path, total size, share of the folder that contains it, and a warning when parts of it could not be read.
    The folder selected in the table is outlined on the map; one of the many small folders that the map combines
    outlines their shared tile. **Explain this folder** on the card asks Copilot about that folder (see step 9).
+   The **Folder actions** (`...`) button beside it opens the selected or current folder in **File Explorer**
+   (the default folder viewer) or copies its full path. Missing folders in a comparison can have their paths
+   copied, but cannot be opened.
+   Folders directly containing exactly one file, with no other files in their subfolders, get a **One huge file**
+   label in the map, table and folder card when the file is **at least 32 MiB AND (at least 256 MiB OR at least 5%
+   of all data found by the scan)**. This uses the whole scan, not the current map or drive capacity, so drilling
+   down does not turn ordinary files into huge ones. Incomplete folders are not labelled this way.
+   Opening such a folder labels its direct-file tile **One huge file** too. This uses existing file counts and
+   byte totals; individual file names and contents are not collected.
    The table shows two columns, **Folder** and **Total size** (including subfolders). **Details** adds **Direct**
    size and **Files** columns, direct-file and file counts on the card, and the scan's accounting: method, folders,
    files, skipped reparse records, excluded hard-link aliases and errors.
