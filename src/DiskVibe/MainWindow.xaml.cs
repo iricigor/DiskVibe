@@ -10,6 +10,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -55,6 +56,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private SavedScanInfo? _savedScan, _previousScan;
     private ScanComparison? _comparison;
     private ScanComparison? _cachedComparison;
+    private ComparisonSummary? _comparisonSummary;
+    private bool _showComparisonDetail;
     private CancellationTokenSource? _comparisonCancellation;
     private int _comparisonRequest;
     private bool _loadingComparison, _conversationIsComparison;
@@ -274,6 +277,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>The scan history and comparison bar on the results page.</summary>
     public bool ShowHistoryBar => HasSnapshot;
     public bool IsComparing => _comparison is not null;
+    /// <summary>False while another saved scan is being opened, so its progress takes the summary's place.</summary>
+    public bool ShowsComparison => IsComparing && !_loadingComparison;
+    /// <summary>Both scans' totals and the limits of the saved scan. Warnings do not depend on this; they are always shown.</summary>
+    public bool ShowComparisonDetail
+    {
+        get => _showComparisonDetail;
+        set { if (_showComparisonDetail == value) return; _showComparisonDetail = value; Notify(); Notify(nameof(ShowsComparisonDetail)); }
+    }
+    public bool ShowsComparisonDetail => ShowsComparison && ShowComparisonDetail;
+    public string FolderTableTitle => IsComparing ? "Folder changes" : "Folder breakdown";
     public bool CanCompare => HasSnapshot && !IsScanning && !_loadingComparison;
     public bool CanCompareWithPrevious => CanCompare && _previousScan is not null;
     public bool CanExplainChanges => CanAnalyze && _comparison is not null;
@@ -371,7 +384,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void NotifyComparisonState()
     {
-        foreach (var name in new[] { nameof(ShowHistoryBar), nameof(IsComparing), nameof(CanCompare), nameof(CanCompareWithPrevious),
+        foreach (var name in new[] { nameof(ShowHistoryBar), nameof(IsComparing), nameof(ShowsComparison),
+            nameof(ShowsComparisonDetail), nameof(FolderTableTitle), nameof(CanCompare), nameof(CanCompareWithPrevious),
             nameof(CanExplainChanges), nameof(PreviousScanHint) }) Notify(name);
     }
 
@@ -694,10 +708,36 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void SetComparison(ScanComparison? comparison)
     {
         _comparison = comparison;
+        _comparisonSummary = comparison is null ? null : ComparisonSummary.Create(comparison);
+        ShowSummary(ComparisonHeadline, _comparisonSummary?.Headline);
+        ShowSummary(ComparisonSecondary, _comparisonSummary?.Secondary);
         ComparisonWarnings = comparison is null ? "" : string.Join("\n", comparison.Warnings);
         RefreshRows();
         UpdateHistoryText();
         NotifyComparisonState();
+        // The sentence is built from runs and links, which do not announce themselves.
+        if (comparison is not null && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(ComparisonHeadline)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    /// <summary>Writes a summary sentence. A folder that this scan still has becomes a link to its place in the map and table.</summary>
+    private void ShowSummary(System.Windows.Controls.TextBlock target, IReadOnlyList<SummaryPart>? sentence)
+    {
+        target.Inlines.Clear();
+        AutomationProperties.SetName(target, string.Concat((sentence ?? []).Select(part => part.Text)));
+        foreach (var part in sentence ?? [])
+        {
+            if (part.FolderPath is not { } path || _snapshot is not { } snapshot || FolderLookup.Find(snapshot.Root, _children, path) is not { } folder)
+            {
+                target.Inlines.Add(new Run(part.Text));
+                continue;
+            }
+            var link = new Hyperlink(new Run(part.Text)) { ToolTip = $"{path}\nShow this folder in the map and table" };
+            link.SetResourceReference(TextElement.ForegroundProperty, "LinkBrush");
+            AutomationProperties.SetName(link, $"Show {path} in map");
+            link.Click += (_, _) => ShowInMap(folder);
+            target.Inlines.Add(link);
+        }
     }
 
     /// <summary>Folder and Total size are always shown; Details adds the counting columns and a comparison adds the change columns.</summary>
@@ -725,10 +765,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var baseline = comparison.Baseline;
             string files = comparison.FileCountChange == 0 ? "same number of files"
                 : $"{SizeChange.FormatCount(comparison.FileCountChange)} {(Math.Abs(comparison.FileCountChange) == 1 ? "file" : "files")}";
-            HistoryText = $"Compared with the scan from {baseline.CapturedAt.LocalDateTime:g}: "
+            if (!_loadingComparison) HistoryText = "";
+            string totals = $"Compared with the scan from {baseline.CapturedAt.LocalDateTime:g}: "
                 + $"{ByteSize.Format(baseline.MeasuredBytes)} → {ByteSize.Format(snapshot.Root.RecursiveBytes)} found ({SizeChange.Format(comparison.MeasuredChange)}), "
-                + $"{files}, used space {SizeChange.Format(comparison.UsedChange)}.";
-            ComparisonDetail = string.Join("\n", new[] { FolderChangeText(comparison), comparison.RecordingNote, comparison.SelectionNote }.Where(text => !string.IsNullOrEmpty(text)));
+                + $"{files}, used space {(comparison.UsedChange == 0 ? "unchanged" : SizeChange.Format(comparison.UsedChange))}.";
+            ComparisonDetail = string.Join("\n", new[] { totals, FolderChangeText(comparison), comparison.MethodNote, comparison.RecordingNote, comparison.SelectionNote }.Where(text => !string.IsNullOrEmpty(text)));
             return;
         }
         ComparisonDetail = "";
@@ -753,7 +794,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_currentFolder is not { } folder) return "";
         string text;
-        if (folder.Parent is null) text = "Each row shows how that folder changed; folders no longer found are listed last.";
+        if (folder.Parent is null) text = "Each row shows how that folder changed, including everything inside it. The largest changes come first; folders no longer found are listed too.";
         else
         {
             var change = comparison.ChangeOf(folder);
@@ -889,13 +930,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var rows = new List<FolderRow>();
         for (int i = 0; i < children.Length; i++)
             if (children[i].Name.Contains(Search, StringComparison.OrdinalIgnoreCase))
-                rows.Add(new(children[i], ColorFor(i)) { Change = comparison?.ChangeOf(children[i]) });
+                Add(children[i], ColorFor(i), comparison?.ChangeOf(children[i]));
         // Folders the saved scan recorded here but this scan did not find; they are listed, not navigable.
         foreach (var missing in comparison?.MissingChildren(_currentFolder) ?? [])
         {
             var gone = new FolderEntry(missing.Path, _currentFolder);
-            if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = missing });
+            if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) Add(gone, OtherBrush, missing);
         }
+        // Colors above follow the map, which stays ordered by size. A large change that is not confirmed is not lost among small ones that are.
+        if (_comparisonSummary is { } summary)
+            rows = [.. rows.OrderBy(r => r.IsLargeChange ? 0 : r.Change?.UncertainBytes >= summary.MeaningfulBytes ? 1 : 2)
+                .ThenByDescending(r => r.Change?.Significance).ThenByDescending(r => r.Change?.UncertainBytes).ThenByDescending(r => r.RecursiveBytes)];
         // Rows are rebuilt when filtering or comparing; keep the same folder selected if it is still listed.
         var selected = _selectedRow is { } row ? rows.Find(r => r.Path == row.Path) : null;
         Rows = rows;
@@ -903,6 +948,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         SelectedRow = selected;
         Notify(nameof(Selection));
         // Direct-file bytes are intentionally not fabricated as a navigable folder row.
+
+        void Add(FolderEntry folder, Brush color, FolderChange? change) => rows.Add(new(folder, color)
+            { Change = change, IsLargeChange = change?.Significance >= _comparisonSummary?.MeaningfulBytes });
     }
 
     private void Root_Click(object sender, RoutedEventArgs e) { if (_snapshot is { } scan) Navigate(scan.Root); }
@@ -1087,7 +1135,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 if (question is null || conversationPayload is null)
                 {
                     AnalysisCaption = comparison is null ? approved.Type?.Name ?? "" : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
-                    AnswerScope = ScopeOf(approved);
+                    AnswerScope = comparison is null ? ScopeOf(approved) : ChangesScope(comparison);
                 }
                 AnalysisStatus = question is not null ? "Asking Copilot..."
                     : comparison is null ? approved.Activity
@@ -1184,7 +1232,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("What each analysis does",
         "Pick a question to see its own answer and follow-up questions. With Auto-summary on, the first answer is followed by background requests for the other whole-scan questions. Completed answers are kept for this scan and shown only when selected. " +
-        "\"Explain this folder\" runs only when you choose it for a folder you selected or opened. The line above each answer names the drive or folder it is about; browsing the map or table does not change it. With Auto-summary off, use Review & summarize to preview and send a missing answer.\n\n" +
+        "\"Explain this folder\" runs only when you choose it for a folder you selected or opened. The line above each answer names the drive, folder or changes it is about; browsing the map or table does not change it. With Auto-summary off, use Review & summarize to preview and send a missing answer.\n\n" +
         string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
         "\n\nNot available, because they need data the scanner does not capture:\n" +
         string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
@@ -1459,8 +1507,12 @@ public sealed record FolderRow(FolderEntry Folder, Brush Color)
     };
     public string CountsText => IsMissing ? ""
         : $"Files directly inside: {DirectLabel} ({Folder.DirectFileCount:N0})  •  All files: {FileCount:N0}";
+    /// <summary>A confirmed change large enough for the comparison summary to name.</summary>
+    public bool IsLargeChange { get; init; }
     public string BeforeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? "—" : Change.BeforeText();
     public long BeforeBytes => Change is null ? 0 : Change.Before ?? Change.BeforeBound ?? 0;
     public string ChangeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? Change.ChangeText() + " (new)" : Change.ChangeText();
     public long ChangeBytes => Change?.Delta ?? 0;
+    public string ChangeHint => Change is null ? "" : $"{Change.BeforeText()} → {Change.AfterText()}: {ChangeLabel}. {(Change.IsApproximate || Change.IsUnknown
+        ? "The scans cannot tell exactly how much this folder changed." : "Includes every change inside this folder.")}";
 }

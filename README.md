@@ -140,8 +140,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    **Show in map**, next to a folder that the answer names, opens the folder that contains it, outlines it on the map
    and selects it in the table. It appears only when that exact path is a folder in the current scan, so a path that
    Copilot got wrong has no link. It only navigates: nothing is sent, opened in Windows or changed.
-   The line at the top of the answer says what it is about: the whole drive, or one named folder. Browsing the map or
-   table never changes the answer, its conversation or what Copilot has been told.
+   The line at the top of the answer says what it is about: the whole drive, one named folder, or the changes since an
+   earlier scan. Browsing the map or table, or starting or stopping a comparison, never changes the answer, its
+   conversation or what Copilot has been told.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
    (up to 2,000 characters). Before the first answer, the selected choice's scan data and your question
@@ -195,15 +196,25 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    extensions), **Old files** (modification and access times) and **Duplicate files** (sizes and content
    hashes, which would require reading file contents).
 10. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
-    names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
-    **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column stays
-    hidden meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
-    subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
-    states the current folder's own change and the change of the files directly inside it. The bar identifies both
-    scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
-    changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
-    comparing, **What changed? Ask Copilot…** previews a bounded comparison message and sends it only after
-    you confirm.     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
+    names the previous scan of the same drive. Select **Compare with previous**, or choose any saved scan of the drive in
+    **Scan history…**, to see what grew since then. The bar answers first, such as *Docker grew the most: +12.4 GiB since
+    December 12*, then names up to two other increases and the largest decrease. It says just as plainly when the drive
+    mostly shrank, when no folder changed much, or when the scans cannot tell. Select a named folder to show it in the
+    map and table. See [how the summary is chosen](#scan-comparison-summary).
+
+    The folder table adds **Before** and **Change** columns and lists the largest changes first, in bold, including
+    folders that this scan did not find, marked *removed* (the **Direct** column stays hidden meanwhile). Each row is one
+    subfolder, and its change already includes every change inside it, so nested changes are never added together.
+    The usual order returns when you stop comparing.
+
+    A warning stays in the bar when the scans used different methods, the drive's label, file system or capacity
+    changed, either scan was incomplete, or the saved scan is newer. **Totals and limits** shows the drive totals, the
+    open folder's own change and the limits of the saved scan. **Stop comparing** returns to the plain view.
+
+    Comparing is local. While comparing, **What changed? Ask Copilot…** previews a bounded comparison message and sends
+    it only after you confirm. The answer leads with what grew and what to do about it.
+
+    **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
     and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
     reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
 
@@ -388,7 +399,7 @@ directory worker on hard disks, and avoiding last-access updates during Standard
   subfolders; otherwise its earlier size is shown as an upper bound such as `≤ 12 MiB` and its change as a range.
   *Removed* means this scan did not find the folder: it was deleted, renamed or moved, or is now skipped.
 - For a quick result, the biggest-changes summary checks all saved folders plus the 100 largest current folders
-  not recorded before, rather than calculating changes for every small new folder. The comparison bar and
+  not recorded before, rather than calculating changes for every small new folder. **Totals and limits** and the
   Copilot preview disclose this limit when it applies. Smaller folders still show their individual changes
   when you browse them; totals always cover the whole scan.
 - When a Standard scan could not fully list a folder (for example because access was denied), DiskVibe does not
@@ -398,6 +409,20 @@ directory worker on hard disks, and avoiding last-access updates during Standard
 - Sizes are compared under each scan's own accounting rules. A Standard scan compared with a Fast NTFS MFT scan,
   a different disk behind the same drive letter, or an incomplete scan is flagged in the comparison bar and in the
   Copilot message rather than presented as plain growth.
+
+#### Scan comparison summary
+
+DiskVibe writes the sentence in the comparison bar itself, without Copilot:
+
+- A change is named only when it is confirmed to be at least 0.05% of the measured size, rounded to 50 MiB and never
+  less than 100 MiB: about 500 MiB on a drive with 1 TiB of files. Rows with a change that large are bold.
+- It names the most specific folder that explains most of a change, such as `Docker` rather than `Users`, and never two
+  folders where one is inside the other. Removed folders are named but have no place in the current map.
+- When the earlier size is only known to be below a limit, it gives the confirmed part, such as *at least +5 GiB*. If only
+  unknown or uncertain changes are that large, it says that it can't tell what changed.
+- It says *may have grown* when the scans counted space differently or the folder was not fully read, and limits the claim
+  to areas both scans could read when another folder was not.
+- It states what changed, never why.
 
 ### Optional Copilot setup
 
@@ -498,8 +523,9 @@ after it has matched a path in the answer, with its profile names restored, to a
 Each choice's prompt asks for a short answer that opens with the takeaway, not the scan figures, states doubts
 where they affect the advice, and ends with three follow-up questions. **Where did my space go?**, **What can I
 review to free space?** and **Explain this folder** request prioritized steps with why each matters, the manual
-action and what to check first; **How is my space divided?** requests shares of the measured total. Comparisons keep
-their own format.
+action and what to check first; **How is my space divided?** requests shares of the measured total. **What changed? Ask
+Copilot…** requests what grew most, then the same kind of steps only when growth is worth acting on; a cause taken from a
+folder name must be worded as a guess.
 AI advice can still be wrong and always requires human review.
 GitHub processes approved messages under the user's Copilot policies. The Copilot CLI may retain
 local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion
@@ -531,8 +557,8 @@ click targets, live theme switching, permission rejection and Copilot CLI discov
 History tests cover saved scans surviving a new store instance without file names, largest-folder pruning and
 its ancestor closure, retention, deletion and the persisted save switch, damaged history files, comparison kinds
 with per-level change totals that add up exactly, unreadable folders reported as unknown rather than new or
-removed, comparability warnings, bounded and masked comparison messages, and the native compare, explain and
-history-window flows.
+removed, comparability warnings, the comparison summary's wording, threshold and non-overlapping folders, bounded
+and masked comparison messages, and the native compare, explain and history-window flows.
 Disk activity tests read the live PhysicalDisk counters (or require an explained PDH failure instead of zeros),
 check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
 average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,

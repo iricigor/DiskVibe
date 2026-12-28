@@ -24,6 +24,8 @@ public partial class MainWindow
     private string ScopeOf(AnalysisPayload payload) => payload is { Kind: AnalysisKind.SelectedFolder, Subject: { } path }
         ? FolderScope(payload.RestoreProfiles(path)) : DriveScope;
     private string DriveScope => _snapshot is { } scan ? $"About the whole drive: {scan.Volume.DisplayName}" : "";
+    private static string ChangesScope(ScanComparison comparison) =>
+        $"About the changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}: {comparison.Current.Volume.DisplayName}";
     // The name comes first, because long paths are cut off at the end.
     private static string FolderScope(string path) => $"About the folder {Path.GetFileName(path)}: {path}";
 
