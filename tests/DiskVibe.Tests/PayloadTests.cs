@@ -209,6 +209,25 @@ public sealed class PayloadTests : IDisposable
         Assert.True(followUp.Masked);
     }
 
+    [Fact]
+    public void GeneralQuestionsNeedNoScanAndFollowUpsStayGeneral()
+    {
+        var payload = AnalysisPayloadBuilder.Question("  Why is the sky blue?  ");
+        Assert.True(payload.IsGeneralQuestion);
+        Assert.Equal("{}", payload.SnapshotJson);
+        Assert.Equal(0, payload.FolderCount);
+        Assert.Null(payload.Kind);
+        Assert.Equal("Ask Copilot", payload.Title);
+        Assert.Contains("Why is the sky blue?", payload.Prompt);
+        Assert.DoesNotContain("SNAPSHOT:", payload.Prompt);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Light scatters.", "Why blue?");
+        Assert.True(followUp.IsGeneralQuestion);
+        Assert.Equal("{}", followUp.SnapshotJson);
+        Assert.Contains("helpful read-only assistant", followUp.Prompt);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(" "));
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(new string('x', 2001)));
+    }
+
     [Theory]
     [InlineData("## Follow-up questions")]
     [InlineData("### Suggested follow-ups:")]

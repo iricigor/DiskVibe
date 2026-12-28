@@ -94,7 +94,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    total space.
 8. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
    (by default **Largest folders**: the top 100 folders and their sizes).
-   Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
+   Profile names are masked and the drive root is excluded. Turn off **Automatic sharing**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
    turning the option off, or picking another analysis type, while the summary is being prepared sends nothing.
    The answer is short. For Largest folders it has a first line with the scan result and a disk overview (size
@@ -109,9 +109,19 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    space. Long status text is kept to one line; hover it for the full message.
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or follow-up runs at a time. Answers use compact native formatting in a resizable pane.
+   **Ask Copilot** on This PC opens the question box without requiring a scan. Type any question and press
+   **Ask** or Ctrl+Enter. By default only your typed question is sent, with no scan data; typed text is not
+   automatically anonymized. **Use current conversation** instead resends only the already-shared data and
+   answer displayed in the pane. General questions and their follow-ups also work without a scan.
 9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
    or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
-   with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
+   with the type that produced it. Selecting a type runs its own optimized prompt and focused payload when
+   **Automatic sharing** is on. Switching back restores the completed answer, conversation and follow-up
+   buttons without another AI request. Switching during a request cancels it before starting the latest
+   selection. Answers are cached in memory for the current scan and cleared by a new scan; failed or
+   cancelled answers are not cached. With automatic sharing off, switching restores cached answers only;
+   use **Review & summarize** for an uncached type.
+   **Automatic sharing** controls scan summaries, type switching, selected-folder navigation and comparison summaries;
    hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
    These explanations stay out of the reading area so the answer receives most of the pane's height.
    Every type is read-only advice; DiskVibe never deletes or changes files.
@@ -121,7 +131,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
    | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
    | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, each with a safe manual step. | Matched by folder name and location only; contents, ages and types are not checked, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed locations (such as Windows Update downloads) are matched. |
-   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root, so it runs only from **Review & summarize**; while it is selected, automatic summaries use Largest folders. |
+   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root; opening a folder analyzes it when automatic sharing is on. Immediately after a scan, automatic summaries use Largest folders instead. |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
@@ -134,9 +144,12 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
     subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
     states the current folder's own change and the change of the files directly inside it. The bar identifies both
     scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
-    changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
-    comparing, **Explain changes with Copilot…** previews a bounded comparison message and sends it only after
-    you confirm.     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
+    changed, or either scan was incomplete. **Stop comparing** returns to the plain view. The comparison data is
+    computed locally. With **Automatic sharing** on, comparing also sends a profile-masked, bounded payload of
+    both scans' totals, warnings and up to 100 largest folder changes for an AI summary explaining what changed.
+    Reopening it restores its cached AI conversation without another request. With automatic sharing off,
+    the data still appears; **Explain changes with Copilot…** previews the comparison and sends only after
+    you confirm. **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
     and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
     reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
 

@@ -43,6 +43,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private AnalysisType _analysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
     private string _analysisCaption = "";
     private Task _analysisTask = Task.CompletedTask;
+    private Task _selectionAnalysisTask = Task.CompletedTask;
+    private int _selectionRequest;
+    private readonly Dictionary<string, CachedAnswer> _answers = [];
+    private string? _conversationCacheKey;
+    private string _question = "";
+    private bool _useConversation;
+    private sealed record CachedAnswer(string Conversation, AnalysisPayload Basis, bool Comparison,
+        string Caption, string Status, string[] FollowUps);
     private VolumeInfo? _pressedDrive;
     private readonly ScanHistoryStore _history;
     private readonly string _performanceSettingsPath;
@@ -57,11 +65,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private const string Introduction = """
         ### Scan a drive to get a summary
 
-        Pick an **analysis type** above. **Largest folders** summarizes the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click. Other types show how space is distributed, review common cleanup locations, or look closely at one folder.
+        Pick an **analysis type** above. Each type uses its own focused data and prompt. Completed answers stay cached while you explore this scan.
+
+        Or type **any question** below, even without a scan. Only your question is sent unless you choose **Use current conversation**.
 
         Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
 
-        Turn off automatic summaries to keep a scan local. **Review & summarize** lets you preview the exact message and change privacy options before sending.
+        Turn off automatic sharing to keep scans and comparisons local. **Review & summarize** lets you preview the exact message and change privacy options before sending.
         """;
     private string _analysisText = Introduction;
     private string? _pendingAnalysis;
@@ -91,6 +101,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Follow-up questions suggested by the latest Copilot answer.</summary>
     public ObservableCollection<string> FollowUps { get; } = [];
     public bool ShowFollowUps => FollowUps.Count > 0 && !IsAnalyzing;
+    public string Question
+    {
+        get => _question;
+        set { _question = value; Notify(); Notify(nameof(CanAskQuestion)); }
+    }
+    public bool UseConversation { get => _useConversation; set { _useConversation = value; Notify(); } }
+    public bool HasConversation => _conversationPayload is not null;
+    public bool CanAskQuestion => CanChooseDrive && !IsAnalyzing && !string.IsNullOrWhiteSpace(Question)
+        && Question.Trim().Length <= AnalysisPayloadBuilder.MaxQuestionLength;
+    internal Task SelectionAnalysisTask => _selectionAnalysisTask;
     public string MaximizeGlyph => WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
     public string MaximizeLabel => WindowState == WindowState.Maximized ? "Restore" : "Maximize";
 
@@ -103,7 +123,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public bool CanLeaveResults => !IsScanning;
     public bool CanViewResults => !IsScanning && _snapshot is { } scan && SelectedDrive is { } drive
         && string.Equals(drive.Root, scan.Volume.Root, StringComparison.OrdinalIgnoreCase);
-    public string ResultsTitle => (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
+    public string ResultsTitle => !HasSnapshot && !IsScanning ? "Ask Copilot" : (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
     public string ScanHint => IsAnalyzing ? "Starts a new read-only scan. The running Copilot summary is cancelled first."
         : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
     public string TotalFreeText => Drives.Count == 0 ? "No drives ready" : ByteSize.Format(Drives.Sum(d => d.FreeBytes));
@@ -133,17 +153,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _autoSummarize = value;
             Notify();
             Notify(nameof(AutoSummaryDescription));
+            Notify(nameof(AutomaticSharingHint));
         }
     }
     public string AutoSummaryDescription => !AutoSummarize
-        ? "Automatic sharing is off. Use Review & summarize to preview a message before sending."
+        ? "Automatic sharing is off. Switching types restores cached answers only. Review & summarize previews new analyses; Explain changes previews comparisons."
         : AutomaticAnalysisType.Kind switch
         {
             AnalysisKind.SpaceDistribution => "After each completed scan, sends the space distribution (up to 100 top-level folders and subfolders, with sizes and shares) to Copilot. Profile names masked.",
             AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 folders in well-known cache, temp, log, download, package and virtual-disk locations, with sizes, to Copilot. Profile names masked.",
             _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
-                + (SelectedAnalysisType.NeedsFolder ? " Selected folder runs only from Review & summarize." : "")
+                + (SelectedAnalysisType.NeedsFolder ? " Open a folder to analyze it when switching types." : "")
         };
+    public string AutomaticSharingHint => AutoSummaryDescription
+        + "\nWhen enabled, switching analysis types and comparing scans also sends their focused, profile-masked data. Completed answers are cached for this scan.";
     /// <summary>Analysis types that can run on the scanned data.</summary>
     public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
     public string UnavailableAnalysisTypes
@@ -163,7 +186,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (value is { IsAvailable: true } && value != _analysisType)
             {
                 _analysisType = value;
-                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint) }) Notify(name);
+                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(AutomaticSharingHint), nameof(CanReview), nameof(ReviewHint) }) Notify(name);
+                _selectionAnalysisTask = AnalyzeSelectedTypeAsync();
             }
             Notify();
         }
@@ -293,7 +317,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             Notice = $"The monitoring startup preference could not be read: {ex.Message}. Monitoring is off.";
         }
-        Map.FolderClicked += Navigate;
+        Map.FolderClicked += folder => Navigate(folder);
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
         Closing += (_, _) =>
         {
@@ -310,7 +334,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
             nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
-            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription) }) Notify(name);
+            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion), nameof(HasConversation) }) Notify(name);
         NotifyComparisonState();
     }
 
@@ -322,21 +346,59 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void ClearSnapshot()
     {
+        _selectionRequest++;
+        _answers.Clear();
         _snapshot = null;
         _currentFolder = null;
         _children.Clear();
         Rows = [];
         Notify(nameof(Rows));
         Map.SetTiles([]);
+        ClearConversation();
+        ScanNotice = "";
+        ResetHistory();
+        NotifyState();
+    }
+
+    private void ClearConversation()
+    {
         _conversation = "";
         _conversationPayload = null;
+        _conversationCacheKey = null;
+        _conversationIsComparison = false;
         FollowUps.Clear();
-        ScanNotice = "";
         AnalysisText = Introduction;
         AnalysisCaption = "";
         AnalysisStatus = "No summary sent yet.";
-        ResetHistory();
-        NotifyState();
+        Notify(nameof(HasConversation));
+    }
+
+    private async Task StopAnalysisAsync()
+    {
+        _analysisCancellation?.Cancel();
+        await _analysisTask;
+    }
+
+    private async Task AnalyzeSelectedTypeAsync()
+    {
+        int request = ++_selectionRequest;
+        var snapshot = _snapshot;
+        var type = SelectedAnalysisType;
+        var folder = type.NeedsFolder ? FocusFolder : null;
+        if (snapshot is null || IsScanning) return;
+        await StopAnalysisAsync();
+        if (request != _selectionRequest || !ReferenceEquals(_snapshot, snapshot) || !CanAnalyze) return;
+        if (type.NeedsFolder && folder is null)
+        {
+            ClearConversation();
+            AnalysisStatus = "Open a folder below the scan root to analyze it.";
+            return;
+        }
+        await RunAnalysisAsync(async ct =>
+        {
+            var payload = await Task.Run(() => AnalysisPayloadBuilder.Build(snapshot, type.Kind, true, folder: folder), ct);
+            return request == _selectionRequest && ReferenceEquals(_snapshot, snapshot) ? payload : null;
+        }, requireAutomaticSharing: true);
     }
 
     private async Task RefreshDrivesAsync()
@@ -521,10 +583,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal void PresentSnapshot(ScanSnapshot snapshot, Dictionary<FolderEntry, FolderEntry[]> children)
     {
         // History state and comparisons belong to the scan they were made for.
-        if (!ReferenceEquals(_snapshot, snapshot)) ResetHistory();
+        if (!ReferenceEquals(_snapshot, snapshot))
+        {
+            ResetHistory();
+            _selectionRequest++;
+            _analysisCancellation?.Cancel();
+            _answers.Clear();
+            ClearConversation();
+        }
         _snapshot = snapshot;
         _children = children;
-        Navigate(snapshot.Root);
+        Navigate(snapshot.Root, analyzeSelection: false);
         ScanStatus = $"Scan complete in {snapshot.Elapsed.TotalSeconds:0.0}s  /  {ByteSize.Format(snapshot.Root.RecursiveBytes)} found";
         ScanDetail = $"{snapshot.Method}  /  {Count(snapshot.Folders.Count, "folder")}  /  {Count(snapshot.Root.FileCount, "file")}  /  {Count(snapshot.ReparseSkipped, "reparse record")} skipped  /  {Count(snapshot.HardLinkAliasesSkipped, "hard-link alias", "hard-link aliases")} excluded  /  {Count(snapshot.ErrorCount, "error")}";
         if (snapshot.ErrorCount > 0) ScanNotice = "This scan is incomplete: some areas or metadata could not be read. Open Skipped areas for details, or scan again.";
@@ -705,10 +774,32 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void CompareWithPrevious_Click(object sender, RoutedEventArgs e)
     {
-        if (CanCompareWithPrevious) await CompareAsync(_previousScan);
+        if (CanCompareWithPrevious) await (_selectionAnalysisTask = CompareAndSummarizeAsync(_previousScan));
     }
 
-    private async void StopComparing_Click(object sender, RoutedEventArgs e) => await CompareAsync(null);
+    internal async Task CompareAndSummarizeAsync(SavedScanInfo? baseline)
+    {
+        int comparisonRequest = _comparisonRequest + 1;
+        await CompareAsync(baseline);
+        if (comparisonRequest != _comparisonRequest || baseline is null || _comparison is not { } comparison
+            || comparison.Baseline.Id != baseline.Id) return;
+        int request = ++_selectionRequest;
+        await StopAnalysisAsync();
+        if (request != _selectionRequest || comparisonRequest != _comparisonRequest
+            || !ReferenceEquals(_comparison, comparison) || !CanAnalyze) return;
+        await RunAnalysisAsync(ct => Task.Run<AnalysisPayload?>(() =>
+            ReferenceEquals(_comparison, comparison) ? ComparisonPayloadBuilder.Build(comparison, true) : null, ct),
+            comparison: comparison, requireAutomaticSharing: true);
+    }
+
+    private async void StopComparing_Click(object sender, RoutedEventArgs e)
+    {
+        _selectionRequest++;
+        await StopAnalysisAsync();
+        await CompareAsync(null);
+        if (_conversationIsComparison) ClearConversation();
+        _selectionAnalysisTask = AnalyzeSelectedTypeAsync();
+    }
 
     private async void History_Click(object sender, RoutedEventArgs e)
     {
@@ -718,10 +809,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var dialog = new HistoryWindow(_history, current, current is null ? null : _savedScan?.Id) { Owner = this };
         bool compare = dialog.ShowDialog() == true && dialog.SelectedScan is not null;
         await RefreshHistoryAsync();
-        if (compare && current is not null && ReferenceEquals(_snapshot, current)) await CompareAsync(dialog.SelectedScan);
+        if (compare && current is not null && ReferenceEquals(_snapshot, current)) await CompareAndSummarizeAsync(dialog.SelectedScan);
     }
 
-    internal void Navigate(FolderEntry folder)
+    internal void Navigate(FolderEntry folder, bool analyzeSelection = true)
     {
         _currentFolder = folder;
         _search = "";
@@ -737,6 +828,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             tiles.Add(new("Files in this folder", folder.DirectBytes, FilesBrush, null));
         Map.SetTiles(tiles);
         NotifyState();
+        if (analyzeSelection && SelectedAnalysisType.NeedsFolder)
+            _selectionAnalysisTask = AnalyzeSelectedTypeAsync();
     }
 
     /// <summary>The second map level: a folder's largest subfolders plus its direct files, partitioning its recursive bytes.</summary>
@@ -877,20 +970,48 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Asks a suggested follow-up. It resends only the snapshot the conversation already shared, plus the question.</summary>
     internal Task AskFollowUpAsync(string question)
     {
-        if (_conversationPayload is not { } basis || !CanAnalyze) return Task.CompletedTask;
+        if (_conversationPayload is not { } basis || !CanChooseDrive || IsAnalyzing) return Task.CompletedTask;
         string earlier = _conversation;
         return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.FollowUp(basis, earlier, question)), question);
     }
 
-    /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
-    /// <param name="comparison">Set when explaining a comparison with a saved scan rather than summarizing the scan.</param>
-    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null, ScanComparison? comparison = null)
+    private void OpenCopilot_Click(object sender, RoutedEventArgs e)
     {
-        if (_analysisCancellation is not null) return Task.CompletedTask;
-        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison);
+        if (!CanLeaveResults) return;
+        ShowDrives = false;
+        QuestionPopup.IsOpen = true;
+        QuestionBox.Focus();
     }
 
-    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question, ScanComparison? comparison)
+    private async void AskQuestion_Click(object sender, RoutedEventArgs e) => await AskQuestionAsync();
+
+    private async void QuestionBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || Keyboard.Modifiers != ModifierKeys.Control) return;
+        e.Handled = true;
+        await AskQuestionAsync();
+    }
+
+    internal async Task AskQuestionAsync()
+    {
+        if (!CanAskQuestion) return;
+        QuestionPopup.IsOpen = false;
+        string question = Question.Trim();
+        if (UseConversation && HasConversation) await AskFollowUpAsync(question);
+        else await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(AnalysisPayloadBuilder.Question(question)));
+    }
+
+    /// <summary>Runs one analysis at a time. <paramref name="prepare"/> returns null to skip sending.</summary>
+    /// <param name="comparison">Set when explaining a comparison with a saved scan rather than summarizing the scan.</param>
+    private Task RunAnalysisAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question = null,
+        ScanComparison? comparison = null, bool requireAutomaticSharing = false)
+    {
+        if (_analysisCancellation is not null) return Task.CompletedTask;
+        return _analysisTask = RunAnalysisCoreAsync(prepare, question, comparison, requireAutomaticSharing);
+    }
+
+    private async Task RunAnalysisCoreAsync(Func<CancellationToken, Task<AnalysisPayload?>> prepare, string? question,
+        ScanComparison? comparison, bool requireAutomaticSharing)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         cts.CancelAfter(TimeSpan.FromMinutes(3));
@@ -901,6 +1022,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // A follow-up keeps the conversation above it; a new summary starts a fresh conversation.
         string prefix = question is null ? "" : $"{_conversation}\n\n---\n\n**You asked:** {question}\n\n";
         string subject = comparison is null ? "Summary" : "Explanation";
+        string retryAction = comparison is null ? "Review & summarize" : "Explain changes with Copilot";
         AnalysisStatus = question is not null ? "Asking Copilot..." : comparison is null ? "Preparing the folder summary..." : "Preparing the comparison...";
         _pendingAnalysis = null;
         bool sent = false, answered = false;
@@ -922,6 +1044,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 AnalysisStatus = "Automatic summary skipped. Nothing was sent.";
                 return;
             }
+            if (approved.IsGeneralQuestion)
+            {
+                subject = "Question";
+                retryAction = "Ask Copilot";
+            }
+            if (question is null && _answers.TryGetValue(approved.Prompt, out var cached))
+            {
+                RestoreAnswer(approved.Prompt, cached);
+                answered = true;
+                return;
+            }
+            if (requireAutomaticSharing && !AutoSummarize)
+            {
+                ClearConversation();
+                AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                AnalysisStatus = comparison is null
+                    ? "No cached answer. Automatic sharing is off; use Review & summarize."
+                    : "Local changes are ready. Automatic sharing is off; use Explain changes with Copilot for an AI summary.";
+                return;
+            }
+            if (question is null) ClearConversation();
             AnalysisText = prefix;
             if (question is null) AnalysisCaption = comparison is null ? approved.Title : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
             AnalysisStatus = question is not null ? "Asking Copilot..."
@@ -933,21 +1076,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 if (ReferenceEquals(_analysisCancellation, cts) && !cts.IsCancellationRequested) _pendingAnalysis = text;
             });
             sent = true;
-            var (body, questions) = CopilotResponse.SplitFollowUps(await _analyze(approved, progress, cts.Token));
+            var response = await _analyze(approved, progress, cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            var (body, questions) = CopilotResponse.SplitFollowUps(response);
             timer.Stop();
             _conversation = prefix + body;
             if (question is null)
             {
                 _conversationPayload = approved;
                 _conversationIsComparison = comparison is not null;
+                _conversationCacheKey = approved.Prompt;
+                Notify(nameof(HasConversation));
             }
             AnalysisText = _conversation;
             foreach (var suggestion in questions) FollowUps.Add(suggestion);
             answered = true;
             AnalysisStatus = question is not null
-                ? $"Answered from the same {(_conversationIsComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
+                ? $"Answered from the same {(_conversationIsComparison ? "comparison" : approved.IsGeneralQuestion ? "conversation" : "folder summary")}. AI-generated; verify before cleaning."
                 : comparison is null ? $"{approved.Basis} AI-generated; verify before cleaning."
                 : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
+            if (_conversationCacheKey is { } key && _conversationPayload is { } basis)
+                _answers[key] = new(_conversation, basis, _conversationIsComparison, AnalysisCaption, AnalysisStatus, FollowUps.ToArray());
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested && !sent)
         {
@@ -968,7 +1117,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
             AnalysisText = question is null
-                ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "Explain changes with Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
+                ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{retryAction}** to retry. Disk browsing is still available."
                 : $"{prefix}**Copilot could not answer.** {ex.Message}";
         }
         finally
@@ -983,6 +1132,20 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
 
+    private void RestoreAnswer(string key, CachedAnswer answer)
+    {
+        _conversationCacheKey = key;
+        _conversation = answer.Conversation;
+        _conversationPayload = answer.Basis;
+        _conversationIsComparison = answer.Comparison;
+        AnalysisText = answer.Conversation;
+        AnalysisCaption = answer.Caption;
+        AnalysisStatus = "Cached answer. " + answer.Status;
+        FollowUps.Clear();
+        foreach (var question in answer.FollowUps) FollowUps.Add(question);
+        Notify(nameof(HasConversation));
+    }
+
     private void CancelAnalysis_Click(object sender, RoutedEventArgs e)
     {
         _analysisCancellation?.Cancel();
@@ -990,8 +1153,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("Analysis types",
-        "Pick an analysis type in the Copilot pane, then use Review & summarize to preview and send it. Automatic summaries after a scan use the selected type; " +
-        "Selected folder needs a folder to be chosen, so automatic summaries use Largest folders instead.\n\n" +
+        "Pick an analysis type in the Copilot pane to run its focused analysis or restore a cached answer. With automatic sharing off, new analyses need Review & summarize. " +
+        "Selected folder analyzes the open folder; immediately after scanning it falls back to Largest folders.\n\n" +
         string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
         "\n\nNot available, because they need data the scanner does not capture:\n" +
         string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
@@ -1001,11 +1164,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
         "When Summarize automatically after scanning is enabled, completing a scan sends the data of the selected analysis type (Largest folders unless you pick another): up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed.\n\n" +
-        "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
+        "Automatic sharing also sends focused, profile-masked data when switching analysis types, opening a Selected folder, or comparing scans. Turn it off to keep these actions local; cached answers can still be restored. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up resends only the already-shared summary, the question and the earlier answer. Ask Copilot sends only the typed question unless Use current conversation is checked; typed text is not automatically anonymized. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
+        $"DiskVibe keeps full scan results and completed AI conversations in memory; a new scan clears the answer cache. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved. Fast MFT scans can include protected folder names. Comparing sends up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals when automatic sharing is on; otherwise Explain changes with Copilot previews them before you confirm.\n\n" +
         "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
 
     private void Permissions_Click(object sender, RoutedEventArgs e)

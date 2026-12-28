@@ -253,6 +253,7 @@ public sealed class NativeUiTests
 
                         // Automatic summaries follow the selected whole-scan analysis type, which is shown with the result.
                         waitForCancellation = false;
+                        main.AutoSummarize = false;
                         Dictionary<FolderEntry, FolderEntry[]> Children() => snapshot.Folders.Where(f => f.Parent is not null)
                             .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
                         var picker = (ListBox)main.FindName("AnalysisTypePicker");
@@ -262,19 +263,25 @@ public sealed class NativeUiTests
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.FileTypes);
                         Assert.Equal(AnalysisKind.LargestFolders, main.SelectedAnalysisType.Kind);
                         picker.SelectedItem = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        await main.SelectionAnalysisTask;
                         Assert.Equal(AnalysisKind.CleanupOpportunities, main.SelectedAnalysisType.Kind);
-                        Assert.Contains("well-known", main.AutoSummaryDescription);
+                        Assert.Contains("Automatic sharing is off", main.AutoSummaryDescription);
                         var switched = completed with { CapturedAt = completed.CapturedAt.AddSeconds(3) };
                         main.PresentSnapshot(switched, Children());
+                        main.AutoSummarize = true;
                         var switching = main.SummarizeCompletedScanAsync(switched, true);
                         // Picking another type while the payload is prepared changes what was disclosed, so nothing is sent.
+                        main.AutoSummarize = false;
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
                         await switching;
+                        await main.SelectionAnalysisTask;
                         Assert.Equal(3, sent.Count);
-                        Assert.Contains("Nothing was sent", main.AnalysisStatus);
+                        Assert.Contains("Automatic sharing is off", main.AnalysisStatus);
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+                        await main.SelectionAnalysisTask;
                         var cleanupScan = completed with { CapturedAt = completed.CapturedAt.AddSeconds(4) };
                         main.PresentSnapshot(cleanupScan, Children());
+                        main.AutoSummarize = true;
                         await main.SummarizeCompletedScanAsync(cleanupScan, true);
                         Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
                         Assert.Equal(1, sent[3].FolderCount);
@@ -283,22 +290,30 @@ public sealed class NativeUiTests
                         Assert.Contains("matched by name and location", main.AnalysisStatus);
 
                         // Selected folder needs a folder below the scan root, so automatic summaries fall back to Largest folders.
+                        main.AutoSummarize = false;
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
+                        await main.SelectionAnalysisTask;
                         Assert.False(main.CanReview);
                         Assert.Contains("Open a folder", main.ReviewHint);
                         main.Navigate(Assert.Single(main.Rows).Folder);
+                        await main.SelectionAnalysisTask;
                         Assert.True(main.CanReview);
                         Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
-                        Assert.Contains("Selected folder runs only from Review", main.AutoSummaryDescription);
+                        Assert.Contains("Automatic sharing is off", main.AutoSummaryDescription);
                         var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
                         main.PresentSnapshot(fallback, Children());
+                        main.AutoSummarize = true;
                         await main.SummarizeCompletedScanAsync(fallback, true);
                         Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
                         Assert.Equal("Largest folders", main.AnalysisCaption);
+                        main.AutoSummarize = false;
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+                        await main.SelectionAnalysisTask;
+                        main.AutoSummarize = true;
                     });
 
                     waitForCancellation = false;
+                    RunWithDispatcher(() => VerifyAnalysisSwitchingAndQuestionsAsync(snapshot, historyFolder));
                     RunWithDispatcher(() => VerifyHistoryAndComparisonAsync(main, directory, history, sent));
                     Assert.Equal(7, sent.Count);
 
@@ -352,8 +367,125 @@ public sealed class NativeUiTests
     /// Saves a scan, changes the folder, rescans and compares: change columns, removed rows, warnings, the reviewed
     /// comparison message and its follow-up, and choosing or deleting saved scans in the history window.
     /// </summary>
+    private static async Task VerifyAnalysisSwitchingAndQuestionsAsync(ScanSnapshot snapshot, string historyFolder)
+    {
+        var sent = new List<AnalysisPayload>();
+        var history = new ScanHistoryStore(Path.Combine(historyFolder, "switching"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool wait = false;
+        var main = new MainWindow(async (payload, progress, ct) =>
+        {
+            sent.Add(payload);
+            entered.TrySetResult();
+            if (wait) await Task.Delay(Timeout.Infinite, ct);
+            return $"{payload.Title}\n\nAnswer {sent.Count}.\n\n## Follow-up questions\n- Why?\n- How?\n- What next?";
+        }, refreshDrives: false, history: history, performanceSettingsPath: Path.Combine(historyFolder, "questions.json"));
+        static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
+            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
+        Assert.False(main.HasSnapshot);
+        main.Show();
+        PumpMessages();
+        ((Button)main.FindName("AskCopilotButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        PumpMessages();
+        var popup = (Popup)main.FindName("QuestionPopup");
+        Assert.True(popup.IsOpen);
+        Assert.False(main.ShowDrives);
+        var questionBox = (TextBox)main.FindName("QuestionBox");
+        questionBox.Text = "Why is the sky blue?";
+        PumpMessages();
+        Assert.True(main.CanAskQuestion);
+        FindButton(popup.Child, "Ask").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(popup.IsOpen);
+        Assert.True(Assert.Single(sent).IsGeneralQuestion);
+        Assert.Equal("{}", sent[0].SnapshotJson);
+        Assert.Equal("Ask Copilot", main.AnalysisCaption);
+        main.UseConversation = true;
+        main.Question = "Why not green?";
+        await main.AskQuestionAsync();
+        Assert.Equal("{}", sent[^1].SnapshotJson);
+        Assert.Contains("EARLIER ANSWER", sent[^1].Prompt);
+        main.UseConversation = false;
+
+        main.PresentSnapshot(snapshot, Children(snapshot));
+        await main.SummarizeCompletedScanAsync(snapshot, true);
+        string largest = main.AnalysisText;
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+        await main.SelectionAnalysisTask;
+        Assert.Equal(AnalysisKind.SpaceDistribution, sent[^1].Kind);
+        Assert.StartsWith(AnalysisPayloadBuilder.DistributionInstructions, sent[^1].Prompt);
+        Assert.NotEqual(largest, main.AnalysisText);
+        await main.AskFollowUpAsync("Why?");
+        string distributionConversation = main.AnalysisText;
+        var suggestions = main.FollowUps.ToArray();
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
+        await main.SelectionAnalysisTask;
+        Assert.StartsWith(AnalysisPayloadBuilder.CleanupInstructions, sent[^1].Prompt);
+        int count = sent.Count;
+        main.AutoSummarize = false;
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+        await main.SelectionAnalysisTask;
+        Assert.Equal(largest, main.AnalysisText);
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+        await main.SelectionAnalysisTask;
+        Assert.Equal(count, sent.Count);
+        Assert.Equal(distributionConversation, main.AnalysisText);
+        Assert.Equal(suggestions, main.FollowUps);
+        Assert.Contains("Cached answer", main.AnalysisStatus);
+
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
+        await main.SelectionAnalysisTask;
+        Assert.False(main.HasConversation);
+        main.Navigate(snapshot.Folders.First(f => f.Parent is not null));
+        await main.SelectionAnalysisTask;
+        Assert.Equal(count, sent.Count);
+        Assert.Contains("Automatic sharing is off", main.AnalysisStatus);
+        main.AutoSummarize = true;
+        main.Navigate(snapshot.Folders.First(f => f.Parent is not null));
+        await main.SelectionAnalysisTask;
+        Assert.Equal(AnalysisKind.SelectedFolder, sent[^1].Kind);
+        Assert.NotNull(sent[^1].Subject);
+
+        // A new scan invalidates old answers. Rapid switching cancels an in-flight request before starting the latest.
+        var next = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) };
+        main.PresentSnapshot(next, Children(next));
+        wait = true;
+        entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+        var cancelled = main.SelectionAnalysisTask;
+        await entered.Task;
+        wait = false;
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
+        await main.SelectionAnalysisTask;
+        await cancelled;
+        Assert.Equal(AnalysisKind.SpaceDistribution, sent[^1].Kind);
+        Assert.Equal("Space distribution", main.AnalysisCaption);
+        Assert.False(main.IsAnalyzing);
+
+        history.Save(snapshot);
+        await main.RememberScanAsync(next);
+        await main.CompareAndSummarizeAsync(Assert.Single(history.List(), scan => scan.CapturedAt == snapshot.CapturedAt));
+        Assert.True(main.IsComparing);
+        Assert.StartsWith(ComparisonPayloadBuilder.Instructions, sent[^1].Prompt);
+        Assert.StartsWith("Changes since", main.AnalysisCaption);
+        Assert.Contains("Compared with", main.HistoryText);
+        string comparison = main.AnalysisText;
+        var baseline = main.Comparison!.Baseline;
+        count = sent.Count;
+        await main.CompareAsync(null);
+        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+        await main.SelectionAnalysisTask;
+        Assert.Equal(count + 1, sent.Count); // The earlier Largest folders request was cancelled, not cached.
+        count = sent.Count;
+        await main.CompareAndSummarizeAsync(baseline);
+        Assert.Equal(count, sent.Count);
+        Assert.Equal(comparison, main.AnalysisText);
+        Assert.Contains("Cached answer", main.AnalysisStatus);
+        main.Close();
+    }
+
     private static async Task VerifyHistoryAndComparisonAsync(MainWindow main, string directory, ScanHistoryStore history, List<AnalysisPayload> sent)
     {
+        main.AutoSummarize = false;
         var volume = new VolumeInfo(Path.GetPathRoot(directory)!, "UI test", "NTFS", 1_000_000, 500_000);
         string cache = Path.Combine(directory, "Users", "private-name", "Cache");
         static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
@@ -385,6 +517,7 @@ public sealed class NativeUiTests
         FindButton(main, "Compare with previous").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         for (int i = 0; i < 300 && !main.IsComparing; i++) await Task.Delay(10);
         Assert.True(main.IsComparing);
+        await main.SelectionAnalysisTask;
         var comparison = main.Comparison!;
         Assert.Equal(saved.Id, comparison.Baseline.Id);
         await main.CompareAsync(null);
@@ -495,6 +628,7 @@ public sealed class NativeUiTests
         await main.RefreshHistoryAsync();
         Assert.False(main.IsComparing);
         Assert.False(main.CanCompareWithPrevious);
+        main.AutoSummarize = true;
         Assert.Equal(Visibility.Visible, Column("Direct").Visibility);
         Assert.All(main.Rows, r => Assert.Null(r.Change));
 
@@ -630,7 +764,7 @@ public sealed class NativeUiTests
         var help = (Button)main.FindName("AnalysisTypeHelp");
         Assert.Equal(main.AnalysisTypeDescription, help.ToolTip);
         var automatic = (CheckBox)main.FindName("AutoSummaryToggle");
-        Assert.Equal(main.AutoSummaryDescription, automatic.ToolTip);
+        Assert.Equal(main.AutomaticSharingHint, automatic.ToolTip);
         var pane = (Border)main.FindName("InsightsPane");
         var response = (Border)main.FindName("AiResponseCard");
         var questions = (ItemsControl)main.FindName("FollowUpList");

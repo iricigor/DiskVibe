@@ -87,6 +87,8 @@
                                 <TextBlock Text="Refresh"/>
                             </StackPanel>
                         </Button>
+                        <Button Content="Ask Copilot" DockPanel.Dock="Right" Click="OpenCopilot_Click" IsEnabled="{Binding CanLeaveResults}"
+                                VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Ask any question, without scanning or sharing drive data"/>
                         <ToggleButton x:Name="MonitorButton" DockPanel.Dock="Right" Style="{StaticResource MonitorSwitch}"
                                       IsChecked="{Binding MonitorPerformance, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <Button DockPanel.Dock="Right" Click="History_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" Margin="0,0,10,0"
@@ -483,10 +485,10 @@
                                 <DockPanel>
                                     <Button Content="Sharing info" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Click="Privacy_Click"
                                             VerticalAlignment="Center" ToolTip="{Binding AutoSummaryDescription}" AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
-                                    <CheckBox x:Name="AutoSummaryToggle" Content="Auto-summary after scanning"
+                                    <CheckBox x:Name="AutoSummaryToggle" Content="Automatic sharing"
                                               IsChecked="{Binding AutoSummarize}" IsEnabled="{Binding CanChooseDrive}" Margin="0,2"
-                                              FontSize="12" ToolTip="{Binding AutoSummaryDescription}" ToolTipService.ShowOnDisabled="True"
-                                              AutomationProperties.HelpText="{Binding AutoSummaryDescription}"/>
+                                              FontSize="12" ToolTip="{Binding AutomaticSharingHint}" ToolTipService.ShowOnDisabled="True"
+                                              AutomationProperties.HelpText="{Binding AutomaticSharingHint}"/>
                                 </DockPanel>
                             </StackPanel>
                             <Border Grid.Row="1" x:Name="AiResponseCard" Background="{DynamicResource SurfaceBrush}"
@@ -543,10 +545,30 @@
                                         Visibility="{Binding IsComparing, Converter={StaticResource VisibleWhenTrue}}"
                                         ToolTip="Preview the comparison summary and privacy options before sending"/>
                                 <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Button Content="Review &amp; summarize" Click="Analyze_Click" IsEnabled="{Binding CanReview}" Padding="10,6"
                                             ToolTip="{Binding ReviewHint}" ToolTipService.ShowOnDisabled="True"/>
-                                    <Button Grid.Column="1" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="12,6" Margin="8,0,0,0"/>
+                                    <Button x:Name="AskCopilotButton" Grid.Column="1" Content="Ask Copilot" Click="OpenCopilot_Click" IsEnabled="{Binding CanLeaveResults}"
+                                            Padding="8,6" Margin="6,0,0,0" ToolTip="Ask any question, with or without the current conversation"/>
+                                    <Button Grid.Column="2" Content="Cancel" Click="CancelAnalysis_Click" IsEnabled="{Binding IsAnalyzing}" Padding="8,6" Margin="6,0,0,0"/>
+                                    <Popup x:Name="QuestionPopup" PlacementTarget="{Binding ElementName=AskCopilotButton}" Placement="Top" StaysOpen="False" AllowsTransparency="True">
+                                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="1"
+                                                CornerRadius="8" Padding="14" Width="360">
+                                            <StackPanel>
+                                                <TextBlock Text="Ask Copilot any question" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                <TextBlock Text="Only your typed question is sent by default. No scan required." TextWrapping="Wrap"
+                                                           Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,8"/>
+                                                <TextBox x:Name="QuestionBox" Text="{Binding Question, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True"
+                                                         TextWrapping="Wrap" MinHeight="80" MaxHeight="160" MaxLength="2000" VerticalScrollBarVisibility="Auto"
+                                                         KeyDown="QuestionBox_KeyDown" AutomationProperties.Name="Question for Copilot" ToolTip="Ctrl+Enter to ask"/>
+                                                <DockPanel Margin="0,8,0,0">
+                                                    <Button Content="Ask" DockPanel.Dock="Right" Click="AskQuestion_Click" IsEnabled="{Binding CanAskQuestion}" Padding="12,4"/>
+                                                    <CheckBox Content="Use current conversation" IsChecked="{Binding UseConversation}" IsEnabled="{Binding HasConversation}"
+                                                              FontSize="11" VerticalAlignment="Center" ToolTip="Resend only the data and answer already shared in the displayed conversation"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </Popup>
                                 </Grid>
                             </StackPanel>
                         </Grid>
