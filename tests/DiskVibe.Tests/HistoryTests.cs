@@ -53,6 +53,84 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void ManyNewBranchesCompareWithinTwoSeconds()
+    {
+        var store = new ScanHistoryStore(HistoryFolder);
+        var saved = store.Save(Tree(@"Q:\", []))!;
+        var root = new FolderEntry(@"Q:\", null) { RecursiveBytes = 600_000 };
+        var folders = new List<FolderEntry> { root };
+        for (int i = 0; i < 300_000; i++)
+        {
+            var parent = new FolderEntry($@"Q:\new-{i:000000}", root) { RecursiveBytes = 2 };
+            folders.Add(parent);
+            folders.Add(new FolderEntry(parent.Path + @"\child", parent) { RecursiveBytes = 1 });
+        }
+        var current = new ScanSnapshot(Drive, @"Q:\", Standard, DateTimeOffset.Now, TimeSpan.Zero, folders, 0, 0, []);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var comparison = ScanComparison.Create(current, store.Load(saved));
+        timer.Stop();
+
+        Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), $"Loading and comparing 600,000 new folders took {timer.Elapsed.TotalSeconds:0.00}s.");
+        Assert.Equal(600_000, comparison.MeasuredChange);
+        Assert.Equal(100, comparison.LargestChanges.Count);
+        Assert.NotNull(comparison.SelectionNote);
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(folders[^1]).Kind);
+    }
+
+    [Fact]
+    public void QuickSummaryBoundsNewFoldersButKeepsIndividualChangesAndSavedRemovals()
+    {
+        var before = Tree(@"Q:\", [("kept", 10), ("removed", 500)]);
+        var after = Tree(@"Q:\", Enumerable.Range(0, 150).Select(i => ($"new-{i:000}", 1_000L + i))
+            .Append(("kept", 10L)).ToArray());
+        var store = new ScanHistoryStore(HistoryFolder);
+        var baseline = store.Load(store.Save(before)!);
+        var comparison = ScanComparison.Create(after, baseline, largestChanges: 200);
+
+        Assert.Equal(101, comparison.LargestChanges.Count);
+        Assert.Contains(comparison.LargestChanges, c => c.Path == @"Q:\removed" && c.Kind == FolderChangeKind.Removed);
+        Assert.DoesNotContain(comparison.LargestChanges, c => c.Path == @"Q:\new-049");
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(Folder(after, "new-049")).Kind);
+        Assert.Equal(FolderChangeKind.Unchanged, comparison.ChangeOf(Folder(after, "kept")).Kind);
+        Assert.Equal(after.Root.RecursiveBytes - before.Root.RecursiveBytes, comparison.MeasuredChange);
+        Assert.Contains("100 largest current folders", comparison.SelectionNote);
+        using var payload = JsonDocument.Parse(ComparisonPayloadBuilder.Build(comparison, false).SnapshotJson);
+        Assert.Equal(comparison.SelectionNote, payload.RootElement.GetProperty("selectionNote").GetString());
+
+        var reversed = ScanComparison.Create(after with { Folders = after.Folders.Reverse().ToArray() }, baseline, largestChanges: 200);
+        Assert.Equal(comparison.LargestChanges, reversed.LargestChanges);
+    }
+
+    [Fact]
+    public void QuickSummaryBreaksEqualSizeCandidateTiesByPath()
+    {
+        var before = Tree(@"Q:\", []);
+        var after = Tree(@"Q:\", Enumerable.Range(0, 150).Reverse().Select(i => ($"new-{i:000}", 1L)).ToArray());
+        var store = new ScanHistoryStore(HistoryFolder);
+        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
+
+        Assert.Equal(Enumerable.Range(0, 100).Select(i => $@"Q:\new-{i:000}"), comparison.LargestChanges.Select(c => c.Path));
+        Assert.Equal(FolderChangeKind.Added, comparison.ChangeOf(Folder(after, "new-149")).Kind);
+        Assert.NotNull(comparison.SelectionNote);
+    }
+
+    [Fact]
+    public void MissingDescendantsUseTheirNearestSharedAncestorsListingStatus()
+    {
+        var before = Tree(@"Q:\", [(@"missing\child\leaf", 40), (@"unreadable\child\leaf", 80)]);
+        var after = Tree(@"Q:\", [("unreadable", 0)], unreadable: ["unreadable"]);
+        var store = new ScanHistoryStore(HistoryFolder);
+        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
+
+        Assert.Contains(comparison.LargestChanges, c => c.Path == @"Q:\missing\child\leaf"
+            && c.Kind == FolderChangeKind.Removed && !c.Incomplete);
+        Assert.DoesNotContain(comparison.LargestChanges, c => c.Path == @"Q:\unreadable\child\leaf");
+        var unknown = Assert.Single(comparison.MissingChildren(Folder(after, "unreadable")));
+        Assert.Equal(FolderChangeKind.NotFound, unknown.Kind);
+        Assert.True(unknown.Incomplete);
+    }
+
+    [Fact]
     public async Task CompletedScansSurviveARestartWithoutFileNames()
     {
         var data = Directory.CreateDirectory(Path.Combine(_root, "Data")).FullName;
@@ -240,6 +318,7 @@ public sealed class HistoryTests : IDisposable
             w => Assert.Contains("counted space differently (Standard enumeration (2 workers) before, NTFS raw MFT (unique file IDs) now)", w),
             w => Assert.Contains("saved scan was incomplete (2 unreadable areas or records)", w),
             w => Assert.Contains("This scan is incomplete (1 unreadable area or record)", w));
+        Assert.NotNull(comparison.MethodNote);
         Assert.Contains("largest of 7 folders, down to 400 B", comparison.RecordingNote);
 
         // Big kept "keep" but not its two smaller subfolders, so their earlier sizes are only bounded.
@@ -289,6 +368,149 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void SummaryNamesTheMostSpecificFoldersThatGrewWithoutOverlap()
+    {
+        var summary = Summarize(
+            [("", 5 * GiB), (@"Users\me\AppData\Local\Docker\wsl\main", 10 * GiB), (@"Users\me\Downloads", GiB), (@"Projects\App", GiB), (@"Windows\Temp", 8 * GiB)],
+            [("", 6 * GiB), (@"Users\me\AppData\Local\Docker\wsl\main", 22 * GiB), (@"Users\me\Downloads", 4 * GiB), (@"Projects\App", GiB),
+             (@"Projects\Big\one", 2 * GiB), (@"Projects\Big\two", 2 * GiB), (@"Windows\Temp", 6 * GiB)]);
+
+        Assert.Equal(ComparisonOutcome.Grew, summary.Outcome);
+        // "main" says little on its own, so its parents are part of the name.
+        Assert.Equal(@"Docker\wsl\main grew the most: +12 GiB since 12/12/2020.", summary.HeadlineText);
+        // Neither half of Big explains most of its growth, so Big is named; Users contains two named folders, so it is not.
+        Assert.Equal(@"Other increases: Big (new) +4 GiB, Downloads +3 GiB. Largest decrease: Windows\Temp " + "\u22122 GiB.", summary.SecondaryText);
+        Assert.Equal([@"Q:\Users\me\AppData\Local\Docker\wsl\main", @"Q:\Projects\Big", @"Q:\Users\me\Downloads"], summary.Named.Select(c => c.Path));
+        Assert.Equal(@"Q:\Users\me\AppData\Local\Docker\wsl\main", Assert.Single(summary.Headline, part => part.FolderPath is not null).FolderPath);
+        Assert.Equal([@"Q:\Projects\Big", @"Q:\Users\me\Downloads", @"Q:\Windows\Temp"],
+            summary.Secondary.Where(part => part.FolderPath is not null).Select(part => part.FolderPath));
+    }
+
+    [Fact]
+    public void SummaryNeverClaimsAFolderGrewMostWhenAnotherGrewMore()
+    {
+        // Docker explains most of Users, but Windows grew more than Docker did.
+        var summary = Summarize([(@"Users\Docker", GiB), (@"Users\Videos", GiB), ("Windows", GiB)],
+            [(@"Users\Docker", 7 * GiB), (@"Users\Videos", 5 * GiB), ("Windows", 10 * GiB)]);
+        Assert.Equal("Users grew the most: +10 GiB since 12/12/2020.", summary.HeadlineText);
+        Assert.Equal("Other increases: Windows +9 GiB.", summary.SecondaryText);
+    }
+
+    [Fact]
+    public void SummaryIncludesNewFoldersAndFilesDirectlyInTheRoot()
+    {
+        var added = Summarize([("Games", GiB)], [("Games", GiB), ("Recordings", 3 * GiB)]);
+        Assert.Equal("Recordings, a new folder, is the largest increase: +3 GiB since 12/12/2020.", added.HeadlineText);
+        Assert.Equal("No other confirmed change of 100 MiB or more.", added.SecondaryText);
+
+        // Page and hibernation files belong to no folder that could be shown in the map.
+        var files = Summarize([("", GiB), ("Games", GiB)], [("", 9 * GiB), ("Games", 2 * GiB)]);
+        Assert.Equal(@"Files directly in Q:\ grew the most: +8 GiB since 12/12/2020.", files.HeadlineText);
+        Assert.All(files.Headline, part => Assert.Null(part.FolderPath));
+        Assert.Equal(@"Q:\Games", Assert.Single(files.Secondary, part => part.FolderPath is not null).FolderPath);
+    }
+
+    [Fact]
+    public void SummaryLeadsWithTheDecreaseWhenTheDriveMostlyShrank()
+    {
+        var shrank = Summarize([("Games", 40 * GiB), (@"VMs\old", 20 * GiB), ("Docs", GiB)], [("Games", 10 * GiB), ("VMs", 0), ("Docs", 2 * GiB)]);
+        Assert.Equal(ComparisonOutcome.Shrank, shrank.Outcome);
+        Assert.Equal("Games shrank the most: \u221230 GiB since 12/12/2020.", shrank.HeadlineText);
+        Assert.Equal("Other decreases: old (removed) \u221220 GiB. Largest increase: Docs +1 GiB.", shrank.SecondaryText);
+        // A removed folder has no place in the current map.
+        Assert.Equal([@"Q:\Docs"], shrank.Secondary.Where(part => part.FolderPath is not null).Select(part => part.FolderPath));
+
+        var removed = Summarize([("Games", GiB), (@"VMs\old", 20 * GiB)], [("Games", GiB), ("VMs", 0)]);
+        Assert.Equal("old, now removed, is the largest decrease: \u221220 GiB since 12/12/2020.", removed.HeadlineText);
+        Assert.Equal("No confirmed increase of 100 MiB or more.", removed.SecondaryText);
+
+        // The user asks what grew, so data that only moved still leads with where it is now.
+        var moved = Summarize([(@"Old\movies", 20 * GiB), ("Keep", GiB)], [("Old", 0), (@"New\movies", 20 * GiB), ("Keep", GiB)]);
+        Assert.Equal(ComparisonOutcome.Grew, moved.Outcome);
+    }
+
+    [Fact]
+    public void SummarySaysWhenNothingMeaningfulChanged()
+    {
+        var quiet = Summarize([("Games", 40 * GiB)], [("Games", 40 * GiB + 99 * MiB)]);
+        Assert.Equal(ComparisonOutcome.LittleChanged, quiet.Outcome);
+        Assert.Equal(("No folder changed much since 12/12/2020.", "No folder has a confirmed change of 100 MiB or more."), (quiet.HeadlineText, quiet.SecondaryText));
+        Assert.Empty(quiet.Named);
+
+        // The limit follows the size of the drive, rounded so it reads well.
+        Assert.Equal(500 * MiB, ComparisonSummary.Threshold(1024 * GiB));
+        Assert.Equal(ComparisonOutcome.LittleChanged, Summarize([("Games", 1024 * GiB)], [("Games", 1024 * GiB + 499 * MiB)]).Outcome);
+        Assert.Equal(ComparisonOutcome.Grew, Summarize([("Games", 1024 * GiB)], [("Games", 1024 * GiB + 500 * MiB)]).Outcome);
+
+        // Restore points and other unmeasured data use space that no folder shows.
+        var hidden = Summarize([("Games", GiB)], [("Games", GiB)], before: Large, after: Large with { FreeBytes = Large.FreeBytes - 20 * GiB });
+        Assert.Equal("No folder changed much since 12/12/2020, but used space is up 20 GiB.", hidden.HeadlineText);
+    }
+
+    [Fact]
+    public void SummaryIsNotCertainWhenTheScansAreNot()
+    {
+        (string, long)[] before = [("Games", GiB), ("Private", GiB)], after = [("Games", 5 * GiB), ("Private", GiB)];
+        // Games was read completely, but an unreadable folder may hide a larger change.
+        Assert.Equal("Games grew the most in areas both scans could read: +4 GiB since 12/12/2020.",
+            Summarize(before, after, errors: 1, incomplete: ["Private"]).HeadlineText);
+        Assert.Equal("Games may have grown the most: +4 GiB since 12/12/2020.", Summarize(before, after, errors: 1, incomplete: ["Games"]).HeadlineText);
+        Assert.Equal("Games may have grown the most: +4 GiB since 12/12/2020.", Summarize(before, after, method: "NTFS raw MFT").HeadlineText);
+        Assert.Equal("This may be a different drive. If not, Games grew the most: +4 GiB since 12/12/2020.",
+            Summarize(before, after, after: Drive with { Label = "Other" }).HeadlineText);
+        Assert.Equal("This may be a different drive. If not, no folder changed much since 12/12/2020.",
+            Summarize(before, before, after: Drive with { Label = "Other" }).HeadlineText);
+        Assert.Equal("No folder appears to have changed much since 12/12/2020 in areas both scans could read.",
+            Summarize(before, before, errors: 1, incomplete: ["Private"], method: "NTFS raw MFT").HeadlineText);
+        // Going back in time is a difference, not growth.
+        Assert.Equal("Games differs the most: +4 GiB compared with the newer scan from 12/12/2020.",
+            Summarize(before, after, days: -1).HeadlineText);
+
+        // The second line is no more certain than the first.
+        (string, long)[] two = [("Games", 5 * GiB), ("Private", 2 * GiB)];
+        Assert.Equal("Other possible increases: Private +1 GiB.", Summarize(before, two, method: "NTFS raw MFT").SecondaryText);
+        Assert.Equal("Other differences: Private +1 GiB.", Summarize(before, two, days: -1).SecondaryText);
+        Assert.Equal("Largest difference the other way: Private (removed) \u22121 GiB.", Summarize(before, [("Games", 5 * GiB)], days: -1).SecondaryText);
+    }
+
+    [Fact]
+    public void SummaryNeverPresentsAnUpperBoundOrAnUnknownChangeAsGrowth()
+    {
+        // The saved scan kept two folders, so New held at most 1 GiB then.
+        (string, long)[] before = [("Big", 10 * GiB), ("Mid", 2 * GiB), ("Small", GiB)];
+        var bounded = Summarize(before, [("Big", 10 * GiB), ("Mid", 2 * GiB), ("Small", 6 * GiB)], maxFolders: 3);
+        Assert.Equal("Small grew the most: at least +5 GiB since 12/12/2020.", bounded.HeadlineText);
+        var undecided = Summarize(before, [("Big", 10 * GiB), ("Mid", 2 * GiB), ("Small", GiB)], maxFolders: 3);
+        Assert.Equal((ComparisonOutcome.Undetermined, "Can't tell what changed since 12/12/2020."), (undecided.Outcome, undecided.HeadlineText));
+
+        // Foo could not be listed before, so Big may or may not have been there.
+        var store = new ScanHistoryStore(HistoryFolder);
+        var unlisted = store.Load(store.Save(Tree(@"Q:\", [("Foo", 5 * GiB), ("Kept", GiB)], errors: 1, unreadable: ["Foo"], captured: Captured))!);
+        var unknown = ComparisonSummary.Create(ScanComparison.Create(
+            Tree(@"Q:\", [(@"Foo\Big", 5 * GiB), ("Kept", GiB)], captured: Captured.AddDays(7)), unlisted), CultureInfo.InvariantCulture);
+        Assert.Equal(ComparisonOutcome.Undetermined, unknown.Outcome);
+        Assert.Equal("Large folders could not be fully compared. Their rows show an unknown change or a range.", unknown.SecondaryText);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\me\Downloads", "Downloads")]
+    [InlineData(@"C:\Users\me\AppData\Local\Temp", @"AppData\Local\Temp")]
+    [InlineData(@"C:\Temp", "Temp")]
+    [InlineData(@"C:\App\1.2.3", @"App\1.2.3")]
+    [InlineData(@"C:\", @"C:\")]
+    public void SummaryNamesFoldersByTheirShortestMeaningfulPath(string path, string expected) =>
+        Assert.Equal(expected, ComparisonSummary.ShortName(path));
+
+    [Fact]
+    public void SummaryDatesAScanFromTodayByItsTime()
+    {
+        var store = new ScanHistoryStore(HistoryFolder);
+        var saved = store.Load(store.Save(Tree(@"Q:\", [("A", 1)], captured: DateTime.Today))!);
+        var summary = ComparisonSummary.Create(ScanComparison.Create(Tree(@"Q:\", [("A", 1)], captured: DateTime.Today.AddHours(1)), saved), CultureInfo.InvariantCulture);
+        Assert.Equal("No folder changed much since 00:00 today.", summary.HeadlineText);
+    }
+
+    [Fact]
     public void ComparisonPayloadIsBoundedMaskedAndSortedByChange()
     {
         var folders = Enumerable.Range(0, 120).Select(i => ($@"Users\alice\f{i:000}", 1_024L)).ToArray();
@@ -327,6 +549,44 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(0, json.RootElement.GetProperty("warnings").GetArrayLength());
         Assert.Equal("all", json.RootElement.GetProperty("earlierScan").GetProperty("recordedFolders").GetString());
         Assert.Contains("alice", ComparisonPayloadBuilder.Build(comparison, maskProfiles: false).Prompt);
+        string response = payload.RestoreProfiles(@"Growth in Q:\Users\<user-1>\f119.");
+        Assert.Equal(@"Growth in Q:\Users\alice\f119.", response);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, response, @"Why did Q:\Users\alice grow?");
+        Assert.DoesNotContain("alice", followUp.Prompt);
+        Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
+        Assert.Equal("alice", followUp.RestoreProfiles("<user-1>"));
+    }
+
+    [Fact]
+    public void ComparisonPromptAsksForATakeawayThenStepsThenFollowUps()
+    {
+        string prompt = ComparisonPayloadBuilder.Instructions;
+        int[] order = [prompt.IndexOf("1. The takeaway", StringComparison.Ordinal), prompt.IndexOf("\"## Next steps\"", StringComparison.Ordinal),
+            prompt.IndexOf("\"## Follow-up questions\": exactly 3", StringComparison.Ordinal)];
+        Assert.DoesNotContain(-1, order);
+        Assert.Equal(order.Order(), order);
+        Assert.Contains(AnalysisPayloadBuilder.TakeawayRule, prompt);
+        Assert.Contains(AnalysisPayloadBuilder.StepFormat, prompt);
+        Assert.Contains(AnalysisPayloadBuilder.UncertaintyRule, prompt);
+        Assert.Contains("never why", prompt);
+        Assert.Contains("never add a folder's change to the change of the folder it is includedIn", prompt);
+        Assert.Contains("never state its upper end as the growth", prompt);
+        Assert.DoesNotContain("Biggest changes", prompt);
+        Assert.DoesNotContain("Worth investigating", prompt);
+    }
+
+    private const long MiB = 1L << 20, GiB = 1L << 30;
+    private static readonly VolumeInfo Large = new(@"Q:\", "Data", "NTFS", 2_000 * GiB, 500 * GiB);
+    private static readonly DateTimeOffset Captured = new(new DateTime(2020, 12, 12, 12, 0, 0));
+
+    /// <summary>Saves a scan from 12 December 2020 and summarizes how a later one differs. Sizes are the bytes directly in each folder.</summary>
+    private ComparisonSummary Summarize((string, long)[] folders, (string, long)[] now, long errors = 0, string[]? incomplete = null,
+        string method = Standard, VolumeInfo? before = null, VolumeInfo? after = null, int days = 7, int? maxFolders = null)
+    {
+        var store = maxFolders is { } limit ? new ScanHistoryStore(HistoryFolder, maxFolders: limit) : new ScanHistoryStore(HistoryFolder);
+        var saved = store.Load(store.Save(Tree(@"Q:\", folders, volume: before, captured: Captured))!);
+        var current = Tree(@"Q:\", now, method, errors, incomplete, after, Captured.AddDays(days));
+        return ComparisonSummary.Create(ScanComparison.Create(current, saved), CultureInfo.InvariantCulture);
     }
 
     private static (FolderChangeKind, long, long) Describe(FolderChange change) => (change.Kind, change.Before ?? -1, change.After);

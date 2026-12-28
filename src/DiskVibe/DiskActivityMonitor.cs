@@ -20,8 +20,9 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     private readonly Func<IEnumerable<VolumeInfo>> _drives;
     private CancellationTokenSource? _loop;
     private ScanActivityRecorder? _recorder;
-    private bool _isRunning, _recorderObserved;
+    private bool _isRunning, _recorderObserved, _showGraphs;
     private string _status = "", _diskError = "", _processText = "", _scanContext = "";
+    private string _pressureText = "", _pressureDetail = "", _pressureBrief = "";
     private ScanActivityReport? _lastReport;
 
     public DiskActivityMonitor(Func<IDiskActivitySource> createSource, Func<IEnumerable<VolumeInfo>> drives, TimeSpan? interval = null)
@@ -34,6 +35,8 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
+    /// <summary>Raised once when a disk starts or stops responding slowly, with the text to announce; never for single samples.</summary>
+    public event Action<string>? PressureChanged;
     public TimeSpan Interval { get; }
     /// <summary>One row per physical disk, in disk-number order.</summary>
     public ObservableCollection<DiskActivityRow> Disks { get; } = [];
@@ -47,6 +50,8 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         get => _isRunning;
         private set { if (Set(ref _isRunning, value)) Notify(nameof(ToggleText)); }
     }
+    /// <summary>Whether the panel shows graphs and every counter instead of one line per disk. Applies to every place the panel appears.</summary>
+    public bool ShowGraphs { get => _showGraphs; set => Set(ref _showGraphs, value); }
     public string ToggleText => IsRunning ? "Stop monitoring" : "Monitor performance";
     public string Status { get => _status; private set => Set(ref _status, value); }
     /// <summary>Why whole-disk counters are unavailable; empty while they are read.</summary>
@@ -56,6 +61,17 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         private set { if (Set(ref _diskError, value)) Notify(nameof(HasDiskError)); }
     }
     public bool HasDiskError => DiskError.Length > 0;
+    /// <summary>Which disks are continuously busy and responding slowly, one sentence each; empty while none is.</summary>
+    public string PressureText
+    {
+        get => _pressureText;
+        private set { if (Set(ref _pressureText, value)) Notify(nameof(HasPressure)); }
+    }
+    public bool HasPressure => PressureText.Length > 0;
+    /// <summary>What that means for the user and where Windows can show more.</summary>
+    public string PressureDetail { get => _pressureDetail; private set => Set(ref _pressureDetail, value); }
+    /// <summary>The same in one short line, for the title bar.</summary>
+    public string PressureBrief { get => _pressureBrief; private set => Set(ref _pressureBrief, value); }
     public string ProcessText { get => _processText; private set => Set(ref _processText, value); }
     /// <summary>The running scan's drive and method, so activity can be matched to it; empty when no scan runs.</summary>
     public string ScanContext
@@ -110,6 +126,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         DiskError = "";
         ProcessText = "";
         Disks.Clear();
+        UpdatePressure();
     }
 
     /// <summary>Starts recording a scan. Samples are added only while monitoring runs.</summary>
@@ -119,6 +136,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _recorderObserved = IsRunning;
         ScanContext = $"Scanning {root.TrimEnd('\\')} with {method}. Samples taken during the scan are shaded.";
         RefreshVisibleDisks();
+        UpdatePressure();
         LastReport = null;
     }
 
@@ -134,6 +152,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _recorderObserved = false;
         ScanContext = "";
         RefreshVisibleDisks();
+        UpdatePressure();
     }
 
     private async Task RunAsync(CancellationTokenSource loop)
@@ -155,9 +174,23 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         catch (Exception ex)
         {
             // The monitor is optional: a failure is shown in its panel and never affects scanning or browsing.
-            if (ReferenceEquals(_loop, loop)) DiskError = $"Disk monitoring stopped: {ex.Message}";
+            if (ReferenceEquals(_loop, loop)) Fail(ex.Message);
         }
         finally { source?.Dispose(); }
+    }
+
+    /// <summary>Sampling ended on its own: no value or verdict from before may look current.</summary>
+    internal void Fail(string reason)
+    {
+        DiskError = $"Disk monitoring stopped: {reason}";
+        Status = "";
+        ProcessText = "";
+        foreach (var row in Disks)
+        {
+            ShowUnavailable(row, _recorder is not null);
+            row.Pressure.Close();
+        }
+        UpdatePressure();
     }
 
     /// <summary>Shows one sample. Metrics Windows did not report stay "n/a"; a failed read never becomes zero activity.</summary>
@@ -183,15 +216,51 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         }
         else
         {
-            // Keep each disk's identity and history, but show its values as unavailable rather than stale or zero.
-            foreach (var row in Disks)
-                Update(row, new DiskActivity(row.Disk.Instance) { Number = row.Disk.Number, Volumes = row.Disk.Volumes }, scanning);
+            foreach (var row in Disks) ShowUnavailable(row, scanning);
         }
         RefreshVisibleDisks();
+        UpdatePressure(sampled: true);
         ProcessText = sample.ProcessRate is { } rate
             ? $"DiskVibe (this app, all drives): read {ActivityFormat.Rate(rate.ReadBytesPerSecond)}, write {ActivityFormat.Rate(rate.WriteBytesPerSecond)}, other {ActivityFormat.Rate(rate.OtherBytesPerSecond)}"
             : sample.Process is null ? "DiskVibe's own I/O: not reported by Windows." : "DiskVibe (this app, all drives): measuring...";
     }
+
+    /// <summary>
+    /// Judges every disk and refreshes the notice. A scan can explain the load of the disk it reads, and of any virtual disk
+    /// involved, because Windows does not tell which disk stores a virtual one. Those disks are not judged while it runs.
+    /// </summary>
+    private void UpdatePressure(bool sampled = false)
+    {
+        var media = Disks.ToDictionary(r => r, r => MediaOf(r.Disk));
+        bool Separate(DiskActivityRow row) => media[row] is not (DriveMedia.Unknown or DriveMedia.Virtual);
+        var target = _recorder is { } recorder ? Disks.FirstOrDefault(r => r.Disk.Holds(recorder.Root)) : null;
+        bool targetSeparate = target is not null && Separate(target);
+        var changes = new List<string>();
+        foreach (var row in Disks)
+        {
+            var before = row.PressureState;
+            row.Pressure.SetScanning(_recorder is not null && !(targetSeparate && row != target && Separate(row)));
+            if (sampled) row.Pressure.Add(row.Disk, media[row]);
+            if (!row.RefreshPressure()) continue;
+            string change = row.IsSlow ? $"{DiskPressure.SlowHeadline(row.Disk)} Other work may feel slower."
+                : before == DiskPressureState.Slow ? DiskPressure.AfterSlow(row.Disk, row.PressureState) : "";
+            if (change.Length > 0) changes.Add(change);
+        }
+        var slow = Disks.Where(r => r.IsSlow).ToArray();
+        // The detail is set first, so it is complete when the notice appears.
+        PressureDetail = slow.Length == 0 ? "" : "Other work may feel slower. To see what is using a disk, open Resource Monitor in Windows. DiskVibe can't tell."
+            + (slow.Any(r => media[r] == DriveMedia.Virtual) ? " A virtual disk is stored on another disk, so its activity also appears there." : "");
+        PressureBrief = DiskPressure.SlowBrief(slow.Select(r => r.Disk).ToArray());
+        PressureText = string.Join(Environment.NewLine, slow.Select(r => DiskPressure.SlowHeadline(r.Disk)));
+        if (changes.Count > 0) PressureChanged?.Invoke(string.Join(" ", changes));
+    }
+
+    private DriveMedia MediaOf(DiskActivity disk)
+        => _drives().Where(d => disk.Holds(d.Root)).Select(d => d.Media).Distinct().ToArray() is [var only] ? only : DriveMedia.Unknown;
+
+    /// <summary>Keeps a disk's identity and history, but shows its values as unavailable rather than stale or zero.</summary>
+    private void ShowUnavailable(DiskActivityRow row, bool scanning)
+        => Update(row, new DiskActivity(row.Disk.Instance) { Number = row.Disk.Number, Volumes = row.Disk.Volumes }, scanning);
 
     private void Update(DiskActivityRow row, DiskActivity disk, bool scanning)
     {
@@ -255,6 +324,13 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
     public string Write => ActivityFormat.Rate(Disk.WriteBytesPerSecond);
     public string Transfers => ActivityFormat.PerSecond(Disk.TransfersPerSecond);
     public string Response => ActivityFormat.Milliseconds(Disk.ResponseMilliseconds);
+    internal DiskPressure Pressure { get; } = new();
+    public DiskPressureState PressureState { get; private set; }
+    /// <summary>What the disk's recent activity means, shown ahead of the measurements.</summary>
+    public string PressureText => DiskPressure.Describe(PressureState);
+    public bool IsSlow => PressureState == DiskPressureState.Slow;
+    /// <summary>The few measurements shown per disk until graphs are requested.</summary>
+    public string Overview => $"Active time {Active}  •  Read {Read}  •  Write {Write}";
     /// <summary>All metrics on one line, for narrow layouts.</summary>
     public string Summary => $"Read {Read}  •  Write {Write}  •  I/O {Transfers}  •  Response {Response}";
     /// <summary>Active time per sample, oldest first; null where Windows reported no value.</summary>
@@ -287,6 +363,16 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
         History = _history.ToArray();
         ScanMarks = _marks.ToArray();
         PropertyChanged?.Invoke(this, new(string.Empty));
+    }
+
+    /// <summary>Takes over the current verdict. Returns whether it changed.</summary>
+    internal bool RefreshPressure()
+    {
+        if (PressureState == Pressure.State) return false;
+        PressureState = Pressure.State;
+        PropertyChanged?.Invoke(this, new(nameof(PressureText)));
+        PropertyChanged?.Invoke(this, new(nameof(IsSlow)));
+        return true;
     }
 
     private static double? Peak(IEnumerable<double?> values) => values.Max();

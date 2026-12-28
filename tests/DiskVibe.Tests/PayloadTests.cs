@@ -12,6 +12,25 @@ public sealed class PayloadTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     [Fact]
+    public void PreparedGitMetadataIsMaskedAndUnknownStorageIsNotZero()
+    {
+        var snapshot = Synthetic(@"C:\", [( @"C:\Users\alice\project", 100L )]);
+        var repo = Assert.Single(snapshot.Folders, f => f.Name == "project");
+        repo.Git = new(GitRemoteStatus.Unchecked, @"C:\Users\alice\shared\.git", null, false, true,
+            "private-url-and-error-must-not-be-shared");
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        Assert.DoesNotContain("alice", payload.Prompt);
+        Assert.DoesNotContain("private-url-and-error", payload.Prompt);
+        using var json = JsonDocument.Parse(payload.SnapshotJson);
+        var git = json.RootElement.GetProperty("folders").EnumerateArray()
+            .Single(f => f.GetProperty("path").GetString()!.EndsWith("\\project")).GetProperty("git");
+        Assert.Equal("unchecked", git.GetProperty("remoteStatus").GetString());
+        Assert.Equal(JsonValueKind.Null, git.GetProperty("storageSize").ValueKind);
+        Assert.False(git.GetProperty("backupVerified").GetBoolean());
+        Assert.True(git.GetProperty("sharedStorage").GetBoolean());
+    }
+
+    [Fact]
     public async Task PayloadIsBoundedSortedRootExcludedAndEstimatesExactApprovedMessage()
     {
         for (int i = 1; i <= 105; i++)
@@ -107,7 +126,7 @@ public sealed class PayloadTests : IDisposable
         var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Earlier answer.", "How do I clear Temp safely?");
         Assert.Equal(AnalysisKind.CleanupOpportunities, followUp.Kind);
         Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
-        Assert.Contains("\"Cleanup opportunities\" analysis", followUp.Prompt);
+        Assert.Contains("\"What can I review to free space?\" analysis", followUp.Prompt);
 
         var crowded = AnalysisPayloadBuilder.Build(Synthetic(@"C:\", Enumerable.Range(1, 120).Select(i => ($@"C:\Apps\App{i:000}\Cache", 5L))),
             AnalysisKind.CleanupOpportunities, maskProfiles: false);
@@ -128,7 +147,7 @@ public sealed class PayloadTests : IDisposable
         var snapshot = Synthetic(@"C:\", files);
         var folder = snapshot.Folders.Single(f => f.Path == @"C:\Users\alice\Projects");
         var payload = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SelectedFolder, maskProfiles: true, folder: folder);
-        Assert.Equal("Selected folder: C:\\Users\\<user-1>\\Projects", payload.Title);
+        Assert.Equal("Explain this folder: C:\\Users\\<user-1>\\Projects", payload.Title);
         Assert.DoesNotContain("alice", payload.Prompt);
         Assert.DoesNotContain("Music", payload.Prompt);
         using var json = JsonDocument.Parse(payload.SnapshotJson);
@@ -184,6 +203,88 @@ public sealed class PayloadTests : IDisposable
     }
 
     [Fact]
+    public void ResponsesRestoreOnlyThisPayloadsProfilesAndFollowUpsMaskThemAgain()
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Downloads", 500), (@"C:\Users\bob\Cache", 300)]);
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        string response = "Check `C:\\Users\\<USER-1>\\Downloads` and `C:/Users/<user-2>/Cache` for <user-1>.\n\n"
+            + "## Follow-up questions\n- What holds C:\\Users\\<user-1>\\Downloads?\n- What holds <user-2>?\n- What holds <user-99>?";
+        string restored = payload.RestoreProfiles(response);
+        Assert.Contains(@"C:\Users\alice\Downloads", restored);
+        Assert.Contains("C:/Users/bob/Cache", restored);
+        Assert.Contains("for alice.", restored);
+        Assert.Contains("<user-99>", restored);
+        var (body, questions) = CopilotResponse.SplitFollowUps(restored);
+        Assert.Contains("alice", questions[0]);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, body, questions[0]);
+        Assert.DoesNotContain("alice", followUp.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("bob", followUp.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
+        Assert.Equal(restored, followUp.RestoreProfiles(response));
+        var next = AnalysisPayloadBuilder.FollowUp(followUp, restored, questions[1]);
+        Assert.DoesNotContain("bob", next.Prompt);
+        Assert.Contains("<user-2>", next.Prompt);
+        Assert.Contains("alice2", AnalysisPayloadBuilder.FollowUp(payload, "", @"What holds C:\Users\alice2?").Prompt);
+        Assert.Equal(response, AnalysisPayloadBuilder.Build(snapshot, false).RestoreProfiles(response));
+        var other = AnalysisPayloadBuilder.Build(Synthetic(@"C:\", [(@"C:\Users\carol\Cache", 100)]), true);
+        Assert.Equal("carol / <user-2>", other.RestoreProfiles("<user-1> / <user-2>"));
+        Assert.DoesNotContain("alice", JsonSerializer.Serialize(payload));
+        Assert.DoesNotContain("bob", JsonSerializer.Serialize(payload));
+    }
+
+    [Theory]
+    [InlineData(AnalysisKind.LargestFolders)]
+    [InlineData(AnalysisKind.SpaceDistribution)]
+    [InlineData(AnalysisKind.CleanupOpportunities)]
+    [InlineData(AnalysisKind.SelectedFolder)]
+    public void EveryAnalysisTypeKeepsItsLocalProfileMapping(AnalysisKind kind)
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Downloads", 100)]);
+        var folder = snapshot.Folders.Single(f => f.Path == @"C:\Users\alice");
+        var payload = AnalysisPayloadBuilder.Build(snapshot, kind, true, folder: folder);
+        Assert.DoesNotContain("alice", payload.Prompt);
+        Assert.Equal(@"C:\Users\alice\Downloads", payload.RestoreProfiles(@"C:\Users\<user-1>\Downloads"));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\<user-1>\Cache", @"C:\Users\alice\Cache")]
+    [InlineData(@"C:\Users\<user-2>\Cache", @"C:\Users\bob\Cache")]
+    [InlineData(@"c:/USERS/<user-1>/cache/", @"C:\Users\alice\Cache")]
+    [InlineData("\"C:\\Data\"", @"C:\Data")]
+    // Paths that this scan does not hold, however plausible, lead nowhere.
+    [InlineData(@"C:\Users\<user-1>\Downloads", null)]
+    [InlineData(@"C:\Users\<user-3>\Cache", null)]
+    [InlineData(@"C:\Users\alice2\Cache", null)]
+    [InlineData(@"C:\Data2", null)]
+    [InlineData(@"C:\Users\bob\..\alice\Cache", null)]
+    [InlineData(@"C:\Data\\", null)]
+    [InlineData(@"D:\Data", null)]
+    [InlineData("Cache", null)]
+    [InlineData(@"C:\", null)]
+    [InlineData("C:", null)]
+    [InlineData("", null)]
+    public void AnswerPathsLeadOnlyToFoldersOfTheScan(string path, string? expected)
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Cache", 500), (@"C:\Users\bob\Cache", 300), (@"C:\Data", 100)]);
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        Assert.Equal(expected, FolderLookup.Find(snapshot.Root, ByParent(snapshot.Folders), payload.RestoreProfiles(path))?.Path);
+    }
+
+    [Fact]
+    public void AnswerPathsAreNotGuessedBetweenNamesThatDifferOnlyByCase()
+    {
+        // A scan of a folder, not a drive: paths above or beside it are outside the scan.
+        var root = new FolderEntry(@"C:\Work", null);
+        FolderEntry upper = new(@"C:\Work\Build", root), lower = new(@"C:\Work\build", root);
+        var children = ByParent([root, upper, lower]);
+        Assert.Same(upper, FolderLookup.Find(root, children, @"C:\Work\Build"));
+        Assert.Same(lower, FolderLookup.Find(root, children, @"C:\Work\build"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Work\BUILD"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Workbench\Build"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Build"));
+    }
+
+    [Fact]
     public async Task SizesAreCultureInvariantAndFollowUpsReuseTheSharedSnapshot()
     {
         string folder = Directory.CreateDirectory(Path.Combine(_root, "Users", "alice", "Cache")).FullName;
@@ -210,22 +311,46 @@ public sealed class PayloadTests : IDisposable
     }
 
     [Fact]
-    public void GeneralQuestionsNeedNoScanAndFollowUpsStayGeneral()
+    public void StandaloneDiskQuestionsNeedNoScanAndFollowUpsKeepThatContext()
     {
-        var payload = AnalysisPayloadBuilder.Question("  Why is the sky blue?  ");
-        Assert.True(payload.IsGeneralQuestion);
+        var payload = AnalysisPayloadBuilder.Question("  What is Storage Sense?  ");
+        Assert.True(payload.IsStandaloneQuestion);
+        Assert.False(payload.Masked);
         Assert.Equal("{}", payload.SnapshotJson);
         Assert.Equal(0, payload.FolderCount);
         Assert.Null(payload.Kind);
         Assert.Equal("Ask Copilot", payload.Title);
-        Assert.Contains("Why is the sky blue?", payload.Prompt);
+        Assert.Contains("What is Storage Sense?", payload.Prompt);
         Assert.DoesNotContain("SNAPSHOT:", payload.Prompt);
-        var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Light scatters.", "Why blue?");
-        Assert.True(followUp.IsGeneralQuestion);
+        var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Windows manages temporary files.", "How do I enable it?");
+        Assert.True(followUp.IsStandaloneQuestion);
         Assert.Equal("{}", followUp.SnapshotJson);
-        Assert.Contains("helpful read-only assistant", followUp.Prompt);
+        Assert.Contains("read-only Windows storage advisor", followUp.Prompt);
         Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(" "));
         Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.Question(new string('x', 2001)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" \r\n\t")]
+    public void EmptyQuestionsAreRejected(string question)
+    {
+        var basis = new AnalysisPayload("prompt", "{}", 0, true);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.FollowUp(basis, "", question));
+    }
+
+    [Fact]
+    public void FreeTextQuestionsAreBoundedAndPreserveTheApprovedContext()
+    {
+        var basis = new AnalysisPayload("prompt", "{\"folders\":[]}", 0, true)
+            { Kind = AnalysisKind.SelectedFolder, Subject = @"C:\Cache" };
+        string question = new('x', 2000);
+        var payload = AnalysisPayloadBuilder.FollowUp(basis, "", question);
+        Assert.Contains(question, payload.Prompt);
+        Assert.Equal(basis.SnapshotJson, payload.SnapshotJson);
+        Assert.Equal(basis.Kind, payload.Kind);
+        Assert.Equal(basis.Subject, payload.Subject);
+        Assert.Throws<ArgumentException>(() => AnalysisPayloadBuilder.FollowUp(basis, "", question + "x"));
     }
 
     [Theory]
@@ -234,10 +359,11 @@ public sealed class PayloadTests : IDisposable
     [InlineData("**Follow-up questions:**")]
     public void FollowUpQuestionsAreSeparatedFromTheDisplayedAnswer(string heading)
     {
-        string answer = $"**Scan complete** · 50 GiB drive\n\n## Biggest space users\n\n- `C:\\Users` – 12 GiB\n\n{heading}\n\n"
+        string answer = $"**Most of the space is packages.**\n\n## Next steps\n\n1. **Packages** – `C:\\Data`, 12 GiB\n   - **Do:** clear them.\n   - **Check first:** nothing is building.\n\n{heading}\n\n"
             + "1. What is `node_modules`?\n2. **How can I clean temp files?**\n- \"Is Docker data safe to prune?\"\n- A fourth question is ignored";
         var (body, questions) = CopilotResponse.SplitFollowUps(answer);
-        Assert.EndsWith("- `C:\\Users` – 12 GiB", body);
+        Assert.StartsWith("**Most of the space is packages.**", body);
+        Assert.EndsWith("   - **Check first:** nothing is building.", body);
         Assert.Equal(["What is node_modules?", "How can I clean temp files?", "Is Docker data safe to prune?"], questions);
         var (unchanged, none) = CopilotResponse.SplitFollowUps("## Biggest space users\n\n- Follow-up items are not a heading");
         Assert.Equal("## Biggest space users\n\n- Follow-up items are not a heading", unchanged);
@@ -255,6 +381,9 @@ public sealed class PayloadTests : IDisposable
 
     private Task<ScanSnapshot> ScanAsync() =>
         new DiskScanner().ScanAsync(new(Path.GetPathRoot(_root)!, "Tests", "NTFS", 100_000, 50_000), _root, false, null, CancellationToken.None);
+
+    private static Dictionary<FolderEntry, FolderEntry[]> ByParent(IEnumerable<FolderEntry> folders) =>
+        folders.Where(f => f.Parent is not null).GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
 
     /// <summary>A whole-volume scan of made-up paths: each entry adds one file of the given size to a folder and creates its ancestors.</summary>
     private static ScanSnapshot Synthetic(string volumeRoot, IEnumerable<(string Path, long Bytes)> files)

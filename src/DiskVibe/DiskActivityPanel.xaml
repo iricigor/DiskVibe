@@ -35,6 +35,10 @@
                 </StackPanel>
             </UniformGrid>
         </DataTemplate>
+        <Style x:Key="DiskState" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers><DataTrigger Binding="{Binding IsSlow}" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers>
+        </Style>
         <Style x:Key="Caption" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -56,6 +60,7 @@
                     <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource LinkBrush}" Margin="6,1,0,0"
                                VerticalAlignment="Center" ToolTip="{Binding Note}" Visibility="{Binding HasNote, Converter={StaticResource VisibleWhenTrue}}"/>
                 </StackPanel>
+                <TextBlock Text="{Binding PressureText}" FontSize="11" Style="{StaticResource DiskState}"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="WideRow">
@@ -101,48 +106,84 @@
         <StackPanel>
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="About these numbers" Style="{StaticResource LinkButton}" Click="About_Click" VerticalAlignment="Center"/>
+                    <Button Content="View report" Style="{StaticResource LinkButton}" Click="ViewReport_Click" VerticalAlignment="Center" Margin="0,0,14,0"
+                            ToolTip="Disk activity recorded during the last scan, as plain text you can copy"
+                            Visibility="{Binding HasReport, Converter={StaticResource VisibleWhenTrue}}"/>
+                    <ToggleButton x:Name="GraphsToggle" Content="Graphs" Style="{StaticResource DetailsToggle}" IsChecked="{Binding ShowGraphs, Mode=TwoWay}"
+                                  ToolTip="Show graphs of the last minute and every counter"/>
                 </StackPanel>
                 <TextBlock Text="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBlock Text="Disk activity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding Status}" Foreground="{DynamicResource MutedBrush}" FontSize="11" VerticalAlignment="Center"
                            Margin="12,1,12,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}"/>
             </DockPanel>
-            <TextBlock Text="{Binding ScanContext}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"
-                       FontSize="12" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
             <Border Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1"
                     CornerRadius="6" Padding="10,6" Margin="0,8,0,0" Visibility="{Binding HasDiskError, Converter={StaticResource VisibleWhenTrue}}">
                 <TextBlock x:Name="DiskErrorText" Text="{Binding DiskError}" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap"/>
             </Border>
-
-            <Grid x:Name="WideHeader" Margin="0,10,0,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="250"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/>
-                    <ColumnDefinition Width="104"/><ColumnDefinition Width="98"/><ColumnDefinition Width="*" MinWidth="120"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="Physical disk" Style="{StaticResource Caption}" TextAlignment="Left"/>
-                <TextBlock Grid.Column="1" Text="Active time" Style="{StaticResource Caption}" ToolTip="Share of the last second with at least one request in progress, as in Task Manager"/>
-                <TextBlock Grid.Column="2" Text="Read" Style="{StaticResource Caption}" ToolTip="Bytes read from the disk per second"/>
-                <TextBlock Grid.Column="3" Text="Write" Style="{StaticResource Caption}" ToolTip="Bytes written to the disk per second"/>
-                <TextBlock Grid.Column="4" Text="I/O operations" Style="{StaticResource Caption}" ToolTip="Completed read and write requests per second"/>
-                <TextBlock Grid.Column="5" Text="Response time" Style="{StaticResource Caption}" ToolTip="Average time to complete one request"/>
-            </Grid>
-            <TextBlock Text="Last 60 s. Throughput, I/O and response graphs scale independently to their labelled maximum."
-                       Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0"/>
             <TextBlock Text="{Binding ScanDiskUnavailable}" Visibility="{Binding HasScanDisk, Converter={StaticResource VisibleWhenFalse}}"
                        Style="{StaticResource Muted}" Margin="0,8,0,0"/>
-            <ItemsControl x:Name="DiskRows" ItemsSource="{Binding VisibleDisks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
-                          AutomationProperties.Name="Physical disk activity, limited to the scanned drive during a scan" Margin="0,4,0,0"/>
 
-            <TextBlock Text="{Binding ProcessText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
-                       ToolTip="This app's own I/O across all drives, from Windows process counters. It includes reads served from the file cache and directory listings (other), so it is not a share of any disk's activity."/>
-            <DockPanel Margin="0,8,0,0" Visibility="{Binding HasReport, Converter={StaticResource VisibleWhenTrue}}">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
-                    <Button Content="View report" Style="{StaticResource LinkButton}" Click="ViewReport_Click"/>
-                    <Button x:Name="CopyReportButton" Content="Copy report" Style="{StaticResource LinkButton}" Click="CopyReport_Click" Margin="12,0,0,0"/>
-                </StackPanel>
-                <TextBlock Text="{Binding ReportHeadline}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
-            </DockPanel>
+            <!-- A disk that is slow for the user is said here in both views. Changes are announced once by MainWindow, so this is not a live region. -->
+            <Border x:Name="PressureNotice" Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12,8" Margin="0,8,0,2" Visibility="{Binding HasPressure, Converter={StaticResource VisibleWhenTrue}}">
+                <DockPanel>
+                    <TextBlock Text="&#xE916;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="{DynamicResource NoticeForegroundBrush}" Margin="0,1,12,0"/>
+                    <StackPanel>
+                        <TextBlock Text="{Binding PressureText}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding PressureDetail}" FontSize="12" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- One line per disk: what its activity means, then a few measurements. -->
+            <ItemsControl x:Name="DiskSummaries" ItemsSource="{Binding VisibleDisks}" Focusable="False" Margin="0,6,0,0" Grid.IsSharedSizeScope="True"
+                          AutomationProperties.Name="Disk activity summary, limited to the scanned drive during a scan"
+                          Visibility="{Binding ShowGraphs, Converter={StaticResource VisibleWhenFalse}}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,2">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="DiskLabel"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="12" ToolTip="{Binding Details}"/>
+                            <WrapPanel Grid.Column="1" Margin="12,0,0,0">
+                                <TextBlock Text="{Binding PressureText}" FontSize="12" Style="{StaticResource DiskState}" Margin="0,0,14,0"/>
+                                <TextBlock Text="{Binding Overview}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
+                            </WrapPanel>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <StackPanel x:Name="GraphsView" Visibility="{Binding ShowGraphs, Converter={StaticResource VisibleWhenTrue}}">
+                <TextBlock Text="{Binding ScanContext}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}"
+                           FontSize="12" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                <Grid x:Name="WideHeader" Margin="0,10,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="250"/><ColumnDefinition Width="92"/><ColumnDefinition Width="112"/><ColumnDefinition Width="112"/>
+                        <ColumnDefinition Width="104"/><ColumnDefinition Width="98"/><ColumnDefinition Width="*" MinWidth="120"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Physical disk" Style="{StaticResource Caption}" TextAlignment="Left"/>
+                    <TextBlock Grid.Column="1" Text="Active time" Style="{StaticResource Caption}" ToolTip="Share of the last second with at least one request in progress, as in Task Manager"/>
+                    <TextBlock Grid.Column="2" Text="Read" Style="{StaticResource Caption}" ToolTip="Bytes read from the disk per second"/>
+                    <TextBlock Grid.Column="3" Text="Write" Style="{StaticResource Caption}" ToolTip="Bytes written to the disk per second"/>
+                    <TextBlock Grid.Column="4" Text="I/O operations" Style="{StaticResource Caption}" ToolTip="Completed read and write requests per second"/>
+                    <TextBlock Grid.Column="5" Text="Response time" Style="{StaticResource Caption}" ToolTip="Average time to complete one request"/>
+                </Grid>
+                <TextBlock Text="Last 60 s. Throughput, I/O and response graphs scale independently to their labelled maximum."
+                           Style="{StaticResource Muted}" FontSize="11" Margin="0,8,0,0"/>
+                <ItemsControl x:Name="DiskRows" ItemsSource="{Binding VisibleDisks}" Focusable="False" ItemTemplate="{StaticResource WideRow}"
+                              AutomationProperties.Name="Physical disk activity, limited to the scanned drive during a scan" Margin="0,4,0,0"/>
+
+                <TextBlock Text="{Binding ProcessText}" FontSize="12" Margin="0,8,0,0" TextWrapping="Wrap"
+                           ToolTip="This app's own I/O across all drives, from Windows process counters. It includes reads served from the file cache and directory listings (other), so it is not a share of any disk's activity."/>
+                <DockPanel Margin="0,8,0,0" Visibility="{Binding HasReport, Converter={StaticResource VisibleWhenTrue}}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
+                        <Button x:Name="CopyReportButton" Content="Copy report" Style="{StaticResource LinkButton}" Click="CopyReport_Click"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding ReportHeadline}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
+                </DockPanel>
+                <Button Content="About these numbers" Style="{StaticResource LinkButton}" Click="About_Click" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+            </StackPanel>
         </StackPanel>
     </Border>
 </UserControl>

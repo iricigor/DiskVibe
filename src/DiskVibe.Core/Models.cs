@@ -15,6 +15,8 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
     // Floor so a drive flagged as low never displays the threshold value itself.
     public string FreePercentText => $"{Math.Floor(FreePercent):0}% free";
     public string DisplayName => $"{(string.IsNullOrWhiteSpace(Label) ? "Local disk" : Label)} ({Root.TrimEnd('\\')})";
+    /// <summary>The drive's free space in plain words. It says nothing about the condition of the disk itself.</summary>
+    public string StateText => TotalBytes <= 0 ? "Size unknown" : IsLowSpace ? "Low free space" : "Enough free space";
     public string CapacityText => $"{ByteSize.Format(FreeBytes)} free of {ByteSize.Format(TotalBytes)}";
     public bool SupportsMft => NtfsMftScanner.IsSupportedScope(this, Root);
     public string MediaLabel => Media switch
@@ -50,17 +52,6 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
     public string IconDescription => (Media == DriveMedia.Unknown ? $"{Kind}, storage type not detected" : MediaLabel)
         + (IsSystem ? ", Windows drive" : "") + (IsDevDrive ? ", Dev Drive" : "");
     public string Details => $"File system: {FileSystem}  •  {MediaLabel}" + (IsDevDrive ? "  •  Dev Drive" : "") + (IsSystem ? "  •  Windows" : "");
-    public string FileSystemDescription => FileSystem.ToUpperInvariant() switch
-    {
-        "NTFS" => "Windows Standard",
-        "REFS" => "Resilient File System",
-        "EXFAT" => "Extended FAT",
-        "FAT32" or "FAT" => "File Allocation Table",
-        "CDFS" or "UDF" => "Optical Media",
-        _ => "Other File System"
-    };
-    /// <summary>Group order on This PC: NTFS (where Windows lives) first, then ReFS, then everything else.</summary>
-    public int FileSystemOrder => FileSystem.ToUpperInvariant() switch { "NTFS" => 0, "REFS" => 1, _ => 2 };
 }
 
 public sealed class FolderEntry(string path, FolderEntry? parent)
@@ -79,6 +70,30 @@ public sealed class FolderEntry(string path, FolderEntry? parent)
     /// Unlike <see cref="Incomplete"/>, it is not inherited from subfolders.
     /// </summary>
     public bool ListingIncomplete { get; internal set; }
+    internal bool GitCandidate { get; set; }
+    public GitRepositoryInfo? Git { get; internal set; }
+}
+
+public enum GitRemoteStatus { Configured, None, Unchecked }
+
+public sealed record GitRepositoryInfo(GitRemoteStatus RemoteStatus, string? CommonDirectory,
+    long? StorageBytes, bool StorageIncomplete, bool SharedStorage, string? Error)
+{
+    public string Label => RemoteStatus switch
+    {
+        GitRemoteStatus.Configured => "git",
+        GitRemoteStatus.None => "git · local",
+        _ => "git · unchecked"
+    };
+    public string Description => (RemoteStatus switch
+    {
+        GitRemoteStatus.Configured => "Git repository with a configured remote. This is not proof of backup.",
+        GitRemoteStatus.None => "Git repository with no configured remotes. Local history may be irreplaceable.",
+        _ => "Git candidate could not be verified."
+    }) + (StorageBytes is { } bytes ? $"\nGit storage: {ByteSize.Format(bytes)} (logical lengths{(StorageIncomplete ? ", incomplete" : "")})."
+        : "\nGit storage was not measured in this scan.")
+        + (SharedStorage ? "\nShared Git storage; do not add it across repositories." : "")
+        + (Error is null ? "" : "\n" + Error);
 }
 
 public sealed record ScanIssue(string Path, string Reason);

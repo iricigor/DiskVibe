@@ -6,10 +6,18 @@ namespace DiskVibe.Core;
 
 public sealed class DiskScanner
 {
-    public Task<ScanSnapshot> ScanAsync(VolumeInfo volume, string scope, bool fast,
-        IProgress<ScanProgress>? progress, CancellationToken cancellationToken) =>
-        fast ? new NtfsMftScanner().ScanAsync(volume, scope, progress, cancellationToken)
-            : Task.Run(() => ScanCoreAsync(volume, scope, progress, cancellationToken), cancellationToken);
+    public async Task<ScanSnapshot> ScanAsync(VolumeInfo volume, string scope, bool fast,
+        IProgress<ScanProgress>? progress, CancellationToken cancellationToken)
+    {
+        var timer = Stopwatch.StartNew();
+        var snapshot = await (fast ? new NtfsMftScanner().ScanAsync(volume, scope, progress, cancellationToken)
+            : Task.Run(() => ScanCoreAsync(volume, scope, progress, cancellationToken), cancellationToken)).ConfigureAwait(false);
+        if (snapshot.Folders.Any(f => f.GitCandidate || f.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+            progress?.Report(new(snapshot.Folders.Count, snapshot.Root.FileCount, snapshot.Root.RecursiveBytes,
+                snapshot.ReparseSkipped, snapshot.ErrorCount, timer.Elapsed) { Phase = "Checking Git repositories locally" });
+        await GitRepositoryDiscovery.EnrichAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        return snapshot with { Elapsed = timer.Elapsed, CapturedAt = DateTimeOffset.Now };
+    }
 
     private static async Task<ScanSnapshot> ScanCoreAsync(VolumeInfo volume, string scope,
         IProgress<ScanProgress>? progress, CancellationToken ct)
@@ -73,6 +81,7 @@ public sealed class DiskScanner
                                 Interlocked.Increment(ref reparses);
                                 continue;
                             }
+                            if (entry.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) folder.GitCandidate = true;
                             if ((entry.Attributes & FileAttributes.Directory) != 0)
                             {
                                 var child = new FolderEntry(entry.FullName, folder);

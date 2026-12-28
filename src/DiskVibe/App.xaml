@@ -115,6 +115,13 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+            <!-- Cells would otherwise cover the row's selection color with the system's, which is white in dark mode once focus leaves the table. -->
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
         <Style TargetType="DataGridRow">
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
@@ -180,10 +187,70 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
             <Setter Property="Padding" Value="10,8"/>
         </Style>
+        <!-- A menu opened from a button, for secondary commands that do not deserve permanent space. -->
+        <Style x:Key="DropDownMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Chrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DropDownMenu" TargetType="ContextMenu">
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DropDownMenuItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource ButtonBorderBrush}" BorderThickness="1" Padding="4">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="ChipButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Padding" Value="9,3"/>
             <Setter Property="FontSize" Value="11"/>
+        </Style>
+        <!-- Reveals secondary information in place. The label names what it shows and stays the same; the chevron shows the state. -->
+        <Style x:Key="DetailsToggle" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ButtonBorderBrush}"/>
+            <Setter Property="Padding" Value="9,3"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
+                                CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ContentPresenter VerticalAlignment="Center"/>
+                                <TextBlock x:Name="Chevron" Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="8" VerticalAlignment="Center" Margin="7,1,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True"><Setter TargetName="Chevron" Property="Text" Value="&#xE70E;"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value=".45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="BreadcrumbButton" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
@@ -297,7 +364,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- A single-choice row of chips, used to pick the analysis type. -->
+        <!-- Single-choice chips that wrap to the available width, used to pick what Copilot answers. -->
         <Style x:Key="ChoiceChips" TargetType="ListBox">
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
             <Setter Property="SelectionMode" Value="Single"/>
@@ -314,7 +381,7 @@
             <Setter Property="ItemTemplate">
                 <Setter.Value>
                     <DataTemplate>
-                        <TextBlock Text="{Binding ShortName}">
+                        <TextBlock Text="{Binding Name}">
                             <TextBlock.ToolTip>
                                 <StackPanel MaxWidth="360">
                                     <TextBlock Text="{Binding Examines}" TextWrapping="Wrap"/>
@@ -348,7 +415,6 @@
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter TargetName="Chip" Property="Background" Value="{DynamicResource SelectedBrush}"/>
                                             <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource SelectedBorderBrush}"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
                                         </Trigger>
                                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
                                     </ControlTemplate.Triggers>

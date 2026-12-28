@@ -9,8 +9,76 @@ public sealed class ScannerTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "DiskVibe-tests-" + Guid.NewGuid().ToString("N"));
     public ScannerTests() => Directory.CreateDirectory(_root);
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose()
+    {
+        foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(_root, recursive: true);
+    }
     private VolumeInfo Volume => new(Path.GetPathRoot(_root)!, "Test", "NTFS", 1_000_000, 500_000);
+
+    [Fact]
+    public async Task GitDiscoveryChecksRemotesGitFilesAndSharedStorageWithoutChangingTotals()
+    {
+        string repo = Path.Combine(_root, "repo");
+        await Git("init", repo);
+        await Git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-m", "fixture");
+        await Git("-C", repo, "remote", "add", "origin", "https://example.invalid/private-do-not-share");
+        string worktree = Path.Combine(_root, "worktree");
+        await Git("-C", repo, "worktree", "add", "--detach", worktree);
+        string local = Path.Combine(_root, "local");
+        await Git("init", local);
+        Directory.CreateDirectory(Path.Combine(_root, "invalid", ".git"));
+        await File.WriteAllBytesAsync(Path.Combine(repo, "untracked.bin"), new byte[23]);
+
+        var scan = await new DiskScanner().ScanAsync(Volume, _root, false, null, CancellationToken.None);
+        var withRemote = Assert.Single(scan.Folders, f => f.Path == repo).Git!;
+        var shared = Assert.Single(scan.Folders, f => f.Path == worktree).Git!;
+        Assert.Equal(GitRemoteStatus.Configured, withRemote.RemoteStatus);
+        Assert.Equal("git", withRemote.Label);
+        Assert.Equal(withRemote.CommonDirectory, shared.CommonDirectory);
+        Assert.True(withRemote.SharedStorage);
+        Assert.True(shared.SharedStorage);
+        Assert.Equal(Assert.Single(scan.Folders, f => f.Path == Path.Combine(repo, ".git")).RecursiveBytes, withRemote.StorageBytes);
+        Assert.Equal(withRemote.StorageBytes, shared.StorageBytes);
+        Assert.Equal(GitRemoteStatus.None, Assert.Single(scan.Folders, f => f.Path == local).Git!.RemoteStatus);
+        Assert.Equal(GitRemoteStatus.Unchecked, Assert.Single(scan.Folders, f => f.Name == "invalid").Git!.RemoteStatus);
+        Assert.NotEmpty(Assert.Single(scan.Folders, f => f.Name == "invalid").Git!.Error!);
+        Assert.Null(scan.Root.Git);
+        Assert.Equal(scan.Folders.Sum(f => f.DirectBytes), scan.Root.RecursiveBytes);
+        var isolated = await new DiskScanner().ScanAsync(Volume, worktree, false, null, CancellationToken.None);
+        Assert.Equal(GitRemoteStatus.Configured, isolated.Root.Git!.RemoteStatus);
+        Assert.Null(isolated.Root.Git.StorageBytes);
+        Assert.True(isolated.Root.Git.SharedStorage);
+        foreach (var kind in new[] { AnalysisKind.LargestFolders, AnalysisKind.SpaceDistribution,
+            AnalysisKind.CleanupOpportunities, AnalysisKind.SelectedFolder })
+        {
+            var payload = AnalysisPayloadBuilder.Build(scan, kind, false, folder: Assert.Single(scan.Folders, f => f.Path == repo));
+            Assert.Contains("\"remoteStatus\": \"configured\"", payload.SnapshotJson);
+            Assert.Contains("\"sharedStorage\": true", payload.SnapshotJson);
+            Assert.Contains("not verified backups", payload.Prompt);
+            Assert.DoesNotContain("private-do-not-share", payload.Prompt);
+            Assert.DoesNotContain("untracked.bin", payload.Prompt);
+            Assert.Equal(payload.SnapshotJson, AnalysisPayloadBuilder.FollowUp(payload, "answer", "question").SnapshotJson);
+        }
+        await Git("-C", repo, "worktree", "remove", "--force", worktree);
+    }
+
+    private static async Task Git(params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (string argument in arguments) start.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        await output;
+        Assert.True(process.ExitCode == 0, await error);
+    }
 
     [Fact]
     public async Task AggregatesDirectAndRecursiveSizesWithoutFollowingJunctions()

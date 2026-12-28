@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
@@ -6,6 +7,7 @@ using System.Windows.Threading;
 using Markdig;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
+using DiskVibe.Core;
 using MdTable = Markdig.Extensions.Tables.Table;
 using MdTableRow = Markdig.Extensions.Tables.TableRow;
 using WpfBlock = System.Windows.Documents.Block;
@@ -16,6 +18,50 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().Build();
     private long _revision;
+
+    /// <summary>Finds the scanned folder for a path in the answer. The answer is untrusted: return null for every path that is not in the scan.</summary>
+    internal Func<string, FolderEntry?>? FindFolder { get; set; }
+
+    internal event Action<FolderEntry>? ShowInMapRequested;
+
+    /// <summary>Adds "Show in map" to scanned folders, once per list item or paragraph even when the text repeats the path.</summary>
+    private sealed class FolderLinks(Func<string, FolderEntry?> find, Action<FolderEntry> show)
+    {
+        private readonly HashSet<FolderEntry> _linked = [];
+        private readonly List<(Run Path, FolderEntry Folder)> _pending = [];
+
+        public void StartItem() => _linked.Clear();
+
+        public void Add(Run path)
+        {
+            if (find(path.Text) is { } folder && _linked.Add(folder)) _pending.Add((path, folder));
+        }
+
+        /// <summary>One folder is linked after the whole line, so its size stays next to its path. Several are linked where they are named.</summary>
+        public void Place(Paragraph paragraph)
+        {
+            foreach (var (path, folder) in _pending)
+            {
+                var link = new Span(new Run("  ")) { FontWeight = FontWeights.Normal, FontStyle = FontStyles.Normal };
+                link.Inlines.Add(Link(folder));
+                if (_pending.Count == 1) paragraph.Inlines.Add(link);
+                else path.SiblingInlines.InsertAfter(path, link);
+            }
+            _pending.Clear();
+        }
+
+        private Hyperlink Link(FolderEntry folder)
+        {
+            var link = new Hyperlink(new Run("Show in map"))
+            {
+                FontSize = 12, ToolTip = "Select this folder in the map and table. Nothing is sent or changed."
+            };
+            link.SetResourceReference(TextElement.ForegroundProperty, "LinkBrush");
+            AutomationProperties.SetName(link, $"Show {folder.Path} in map");
+            link.Click += (_, _) => show(folder);
+            return link;
+        }
+    }
 
     public static readonly DependencyProperty MarkdownProperty = DependencyProperty.Register(
         nameof(Markdown), typeof(string), typeof(MarkdownView),
@@ -43,7 +89,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         double previousOffset = scroll?.VerticalOffset ?? 0;
         bool following = previousOffset > 0 && scroll is not null && scroll.ScrollableHeight - previousOffset < 16;
         long revision = ++_revision;
-        Document = CreateDocument(markdown);
+        Document = CreateDocument(markdown, FindFolder is { } find ? new(find, folder => ShowInMapRequested?.Invoke(folder)) : null);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             if (revision != _revision) return;
@@ -53,7 +99,9 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         });
     }
 
-    internal static FlowDocument CreateDocument(string markdown)
+    internal static FlowDocument CreateDocument(string markdown) => CreateDocument(markdown, null);
+
+    private static FlowDocument CreateDocument(string markdown, FolderLinks? links)
     {
         var document = new FlowDocument
         {
@@ -64,7 +112,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         document.SetResourceReference(FlowDocument.ForegroundProperty, "ForegroundBrush");
         try
         {
-            AppendBlocks(document.Blocks, Markdig.Markdown.Parse(markdown, Pipeline));
+            AppendBlocks(document.Blocks, Markdig.Markdown.Parse(markdown, Pipeline), links);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -75,14 +123,15 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         return document;
     }
 
-    private static void AppendBlocks(BlockCollection target, ContainerBlock source)
+    private static void AppendBlocks(BlockCollection target, ContainerBlock source, FolderLinks? links, bool inList = false)
     {
         foreach (var block in source)
         {
+            if (!inList) links?.StartItem();
             switch (block)
             {
                 case HeadingBlock heading:
-                    var title = Paragraph(heading.Inline);
+                    var title = Paragraph(heading.Inline, links);
                     title.FontSize = heading.Level switch { 1 => 19, 2 => 15.5, _ => 14 };
                     title.FontWeight = FontWeights.SemiBold;
                     title.LineHeight = title.FontSize * 1.3;
@@ -90,7 +139,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     target.Add(title);
                     break;
                 case ParagraphBlock paragraph:
-                    target.Add(Paragraph(paragraph.Inline));
+                    target.Add(Paragraph(paragraph.Inline, links));
                     break;
                 case ListBlock list:
                     var bullets = new System.Windows.Documents.List
@@ -103,7 +152,8 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     foreach (var item in list.OfType<ListItemBlock>())
                     {
                         var listItem = new ListItem { Margin = new Thickness(0, 0, 0, 3) };
-                        AppendBlocks(listItem.Blocks, item);
+                        if (!inList) links?.StartItem();
+                        AppendBlocks(listItem.Blocks, item, links, inList: true);
                         // Tight lists: paragraphs inside items should not add their own spacing.
                         foreach (var inner in listItem.Blocks.OfType<Paragraph>()) inner.Margin = new Thickness(0);
                         bullets.ListItems.Add(listItem);
@@ -121,12 +171,12 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     target.Add(codeParagraph);
                     break;
                 case MdTable table:
-                    target.Add(RenderTable(table));
+                    target.Add(RenderTable(table, links));
                     break;
                 case QuoteBlock quote:
                     var section = new Section { Margin = new Thickness(10, 0, 0, 6) };
                     section.SetResourceReference(TextElement.ForegroundProperty, "MutedBrush");
-                    AppendBlocks(section.Blocks, quote);
+                    AppendBlocks(section.Blocks, quote, links, inList);
                     target.Add(section);
                     break;
                 case ThematicBreakBlock:
@@ -139,20 +189,21 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     target.Add(new Paragraph(new Run(html.Lines.ToString())) { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 });
                     break;
                 case ContainerBlock container:
-                    AppendBlocks(target, container);
+                    AppendBlocks(target, container, links, inList);
                     break;
             }
         }
     }
 
-    private static Paragraph Paragraph(ContainerInline? source)
+    private static Paragraph Paragraph(ContainerInline? source, FolderLinks? links)
     {
         var paragraph = new Paragraph { Margin = new Thickness(0, 0, 0, 6), LineHeight = 19 };
-        if (source is not null) AppendInlines(paragraph.Inlines, source);
+        if (source is not null) AppendInlines(paragraph.Inlines, source, links);
+        links?.Place(paragraph);
         return paragraph;
     }
 
-    private static void AppendInlines(InlineCollection target, ContainerInline source)
+    private static void AppendInlines(InlineCollection target, ContainerInline source, FolderLinks? links)
     {
         foreach (var inline in source)
         {
@@ -165,12 +216,13 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     var codeRun = new Run(code.Content) { FontFamily = new FontFamily("Consolas"), FontSize = 12 };
                     codeRun.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
                     target.Add(codeRun);
+                    links?.Add(codeRun);
                     break;
                 case EmphasisInline emphasis:
                     var span = new Span();
                     if (emphasis.DelimiterCount >= 2) span.FontWeight = FontWeights.SemiBold;
                     if (emphasis.DelimiterCount is 1 or 3) span.FontStyle = FontStyles.Italic;
-                    AppendInlines(span.Inlines, emphasis);
+                    AppendInlines(span.Inlines, emphasis, links);
                     target.Add(span);
                     break;
                 case LineBreakInline line:
@@ -179,7 +231,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                 case LinkInline link:
                     // Links and image alt text remain selectable text, never live URIs or images.
                     var label = new Span();
-                    AppendInlines(label.Inlines, link);
+                    AppendInlines(label.Inlines, link, links);
                     target.Add(label);
                     break;
                 case AutolinkInline link:
@@ -189,13 +241,13 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     target.Add(new Run(html.Tag));
                     break;
                 case ContainerInline container:
-                    AppendInlines(target, container);
+                    AppendInlines(target, container, links);
                     break;
             }
         }
     }
 
-    private static WpfBlock RenderTable(MdTable source)
+    private static WpfBlock RenderTable(MdTable source, FolderLinks? links)
     {
         var table = new System.Windows.Documents.Table { CellSpacing = 0, Margin = new Thickness(0, 0, 0, 16), FontSize = 12 };
         var group = new TableRowGroup();
@@ -214,7 +266,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                     resultCell.FontWeight = FontWeights.SemiBold;
                     resultCell.SetResourceReference(TextElement.BackgroundProperty, "CodeBackgroundBrush");
                 }
-                AppendBlocks(resultCell.Blocks, cell);
+                AppendBlocks(resultCell.Blocks, cell, links);
                 result.Cells.Add(resultCell);
             }
             group.Rows.Add(result);
