@@ -10,6 +10,9 @@ public sealed record MapTile(string Name, long Bytes, Brush Color, FolderEntry? 
 {
     /// <summary>Second-level tiles drawn inside this tile. Their bytes partition this tile's bytes.</summary>
     public IReadOnlyList<MapTile> Children { get; init; } = [];
+
+    /// <summary>Folders combined into this tile because they are too small to draw on their own.</summary>
+    public IReadOnlyList<FolderEntry> Grouped { get; init; } = [];
 }
 
 /// <summary>Two-level treemap: immediate folders as framed groups, each containing its largest subfolders.</summary>
@@ -20,8 +23,11 @@ public sealed class SpaceMap : FrameworkElement
     private static readonly Brush TileText = Frozen(new SolidColorBrush(Color.FromRgb(18, 30, 34)));
     private IReadOnlyList<MapTile> _tiles = [];
     private readonly List<HitTarget> _hitTargets = [];
+    private readonly List<(MapTile Tile, Rect Cell)> _cells = [];
+    private readonly DrawingVisual _highlight = new();
     private readonly DrawingVisual _overlay = new();
     private HitTarget? _hovered;
+    private FolderEntry? _highlighted;
     public event Action<FolderEntry>? FolderClicked;
 
     private sealed record HitTarget(Rect Bounds, MapTile Tile, FolderEntry? Folder, string Label);
@@ -32,10 +38,29 @@ public sealed class SpaceMap : FrameworkElement
     /// <summary>Text color for group headers, which sit on translucent frames over the themed background.</summary>
     public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
 
+    public static readonly DependencyProperty HaloBrushProperty = DependencyProperty.Register(nameof(HaloBrush), typeof(Brush),
+        typeof(SpaceMap), new FrameworkPropertyMetadata(Brushes.Black, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Drawn around the selection outline so that it stands out against every tile color in both themes.</summary>
+    public Brush HaloBrush { get => (Brush)GetValue(HaloBrushProperty); set => SetValue(HaloBrushProperty, value); }
+
     internal IReadOnlyList<MapTile> Tiles => _tiles;
+
+    /// <summary>The folder outlined on the map: the row selected in the table. A folder without its own tile outlines the group that holds it.</summary>
+    internal FolderEntry? Highlighted
+    {
+        get => _highlighted;
+        set
+        {
+            if (ReferenceEquals(_highlighted, value)) return;
+            _highlighted = value;
+            DrawHighlight();
+        }
+    }
 
     public SpaceMap()
     {
+        AddVisualChild(_highlight);
         AddVisualChild(_overlay);
         MouseLeftButtonUp += (_, e) =>
         {
@@ -45,12 +70,18 @@ public sealed class SpaceMap : FrameworkElement
         MouseLeave += (_, _) => SetHover(null);
     }
 
-    protected override int VisualChildrenCount => 1;
-    protected override Visual GetVisualChild(int index) => index == 0 ? _overlay : throw new ArgumentOutOfRangeException(nameof(index));
+    protected override int VisualChildrenCount => 2;
+    protected override Visual GetVisualChild(int index) => index switch
+    {
+        0 => _highlight,
+        1 => _overlay,
+        _ => throw new ArgumentOutOfRangeException(nameof(index))
+    };
 
     public void SetTiles(IReadOnlyList<MapTile> tiles)
     {
         _tiles = tiles.Where(t => t.Bytes > 0).ToArray();
+        _cells.Clear();
         InvalidateVisual();
     }
 
@@ -82,15 +113,41 @@ public sealed class SpaceMap : FrameworkElement
         }
     }
 
+    private void DrawHighlight()
+    {
+        using var dc = _highlight.RenderOpen();
+        if (_highlighted is not { } folder) return;
+        foreach (var (tile, cell) in _cells)
+        {
+            if (!ReferenceEquals(tile.Folder, folder) && !tile.Grouped.Contains(folder)) continue;
+            var area = new Rect(3, 3, Math.Max(0, ActualWidth - 6), Math.Max(0, ActualHeight - 6));
+            // Folders too small to draw still get an outline that can be seen.
+            var bounds = Deflate(cell, 2);
+            double width = Math.Min(area.Width, Math.Max(bounds.Width, 12)), height = Math.Min(area.Height, Math.Max(bounds.Height, 12));
+            bounds = new(Math.Clamp(bounds.X, area.Left, area.Right - width), Math.Clamp(bounds.Y, area.Top, area.Bottom - height), width, height);
+            dc.DrawRoundedRectangle(null, new Pen(HaloBrush, 6), bounds, 6, 6);
+            dc.DrawRoundedRectangle(null, new Pen(LabelBrush, 3), bounds, 6, 6);
+            return;
+        }
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
+        DrawTiles(dc);
+        DrawHighlight();
+    }
+
+    private void DrawTiles(DrawingContext dc)
+    {
         _hitTargets.Clear();
+        _cells.Clear();
         _hovered = null;
         using (_overlay.RenderOpen()) { }
         if (ActualWidth < 1 || ActualHeight < 1 || _tiles.Count == 0) return;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        foreach (var (tile, cell) in Layout(_tiles, new Rect(0, 0, ActualWidth, ActualHeight)))
+        _cells.AddRange(Layout(_tiles, new Rect(0, 0, ActualWidth, ActualHeight)));
+        foreach (var (tile, cell) in _cells)
         {
             var rect = Deflate(cell, 2);
             if (rect.Width < 1 || rect.Height < 1) continue;

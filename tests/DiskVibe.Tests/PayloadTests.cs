@@ -246,6 +246,44 @@ public sealed class PayloadTests : IDisposable
         Assert.Equal(@"C:\Users\alice\Downloads", payload.RestoreProfiles(@"C:\Users\<user-1>\Downloads"));
     }
 
+    [Theory]
+    [InlineData(@"C:\Users\<user-1>\Cache", @"C:\Users\alice\Cache")]
+    [InlineData(@"C:\Users\<user-2>\Cache", @"C:\Users\bob\Cache")]
+    [InlineData(@"c:/USERS/<user-1>/cache/", @"C:\Users\alice\Cache")]
+    [InlineData("\"C:\\Data\"", @"C:\Data")]
+    // Paths that this scan does not hold, however plausible, lead nowhere.
+    [InlineData(@"C:\Users\<user-1>\Downloads", null)]
+    [InlineData(@"C:\Users\<user-3>\Cache", null)]
+    [InlineData(@"C:\Users\alice2\Cache", null)]
+    [InlineData(@"C:\Data2", null)]
+    [InlineData(@"C:\Users\bob\..\alice\Cache", null)]
+    [InlineData(@"C:\Data\\", null)]
+    [InlineData(@"D:\Data", null)]
+    [InlineData("Cache", null)]
+    [InlineData(@"C:\", null)]
+    [InlineData("C:", null)]
+    [InlineData("", null)]
+    public void AnswerPathsLeadOnlyToFoldersOfTheScan(string path, string? expected)
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Users\alice\Cache", 500), (@"C:\Users\bob\Cache", 300), (@"C:\Data", 100)]);
+        var payload = AnalysisPayloadBuilder.Build(snapshot, true);
+        Assert.Equal(expected, FolderLookup.Find(snapshot.Root, ByParent(snapshot.Folders), payload.RestoreProfiles(path))?.Path);
+    }
+
+    [Fact]
+    public void AnswerPathsAreNotGuessedBetweenNamesThatDifferOnlyByCase()
+    {
+        // A scan of a folder, not a drive: paths above or beside it are outside the scan.
+        var root = new FolderEntry(@"C:\Work", null);
+        FolderEntry upper = new(@"C:\Work\Build", root), lower = new(@"C:\Work\build", root);
+        var children = ByParent([root, upper, lower]);
+        Assert.Same(upper, FolderLookup.Find(root, children, @"C:\Work\Build"));
+        Assert.Same(lower, FolderLookup.Find(root, children, @"C:\Work\build"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Work\BUILD"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Workbench\Build"));
+        Assert.Null(FolderLookup.Find(root, children, @"C:\Build"));
+    }
+
     [Fact]
     public async Task SizesAreCultureInvariantAndFollowUpsReuseTheSharedSnapshot()
     {
@@ -323,6 +361,9 @@ public sealed class PayloadTests : IDisposable
 
     private Task<ScanSnapshot> ScanAsync() =>
         new DiskScanner().ScanAsync(new(Path.GetPathRoot(_root)!, "Tests", "NTFS", 100_000, 50_000), _root, false, null, CancellationToken.None);
+
+    private static Dictionary<FolderEntry, FolderEntry[]> ByParent(IEnumerable<FolderEntry> folders) =>
+        folders.Where(f => f.Parent is not null).GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray());
 
     /// <summary>A whole-volume scan of made-up paths: each entry adds one file of the given size to a folder and creates its ancestors.</summary>
     private static ScanSnapshot Synthetic(string volumeRoot, IEnumerable<(string Path, long Bytes)> files)

@@ -111,6 +111,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    current folder, independently of the table's name filter.
    Between the map and the table, a card describes the selected folder, or the open folder when no row is selected:
    its path, total size, share of the folder that contains it, and a warning when parts of it could not be read.
+   The folder selected in the table is outlined on the map; one of the many small folders that the map combines
+   outlines their shared tile. **Explain this folder** on the card asks Copilot about that folder (see step 9).
    The table shows two columns, **Folder** and **Total size** (including subfolders). **Details** adds **Direct**
    size and **Files** columns, direct-file and file counts on the card, and the scan's accounting: method, folders,
    files, skipped reparse records, excluded hard-link aliases and errors.
@@ -135,6 +137,11 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    or three next steps in priority order, each with **Why it matters**, **Do** (one manual action) and **Check
    first**. Doubts, such as an incomplete folder or contents guessed from a name, are stated in the step they
    affect. Every answer ends with three suggested follow-up questions shown as buttons.
+   **Show in map**, next to a folder that the answer names, opens the folder that contains it, outlines it on the map
+   and selects it in the table. It appears only when that exact path is a folder in the current scan, so a path that
+   Copilot got wrong has no link. It only navigates: nothing is sent, opened in Windows or changed.
+   The line at the top of the answer says what it is about: the whole drive, or one named folder. Browsing the map or
+   table never changes the answer, its conversation or what Copilot has been told.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
    (up to 2,000 characters). Before the first answer, the selected choice's scan data and your question
@@ -165,8 +172,11 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    sign-in help**. They stay out of the reading area so the answer receives most of the pane's height.
    Clicking a choice displays its own cached answer and follow-up questions, or waits for its background
    request. With automatic sharing off, a missing answer requires **Review & summarize** confirmation.
-   **Explain this folder** is generated on demand for the folder open below the scan root, not for every folder;
-   navigating to another folder never displays the previous folder's answer.
+   **Explain this folder** is generated on demand for one folder below the scan root. Use the button on the
+   folder's card between the map and the table, or the choice at the top for the folder selected there. The answer
+   stays about that folder while you browse; use the button again to ask about another one. With automatic sharing
+   on, and a first answer already received, the button asks at once. Otherwise it opens the review first, and the
+   current answer stays until you confirm. A folder that was already explained is shown again without sending anything.
    Every answer is read-only advice; DiskVibe never deletes or changes files.
    Listed repositories also include prepared Git remote status, metadata paths and measured storage sizes in
    the approved AI payload, with profile masking applied. Remote names, URLs and verification errors are not shared.
@@ -178,7 +188,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    | **Where did my space go?** (default) | Largest folders: the 100 largest folders by recursive size, for the main takeaway and what to do next. | Nested folders overlap and are never added together; individual files are not listed. |
    | **How is my space divided?** | Space distribution: how the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
    | **What can I review to free space?** | Cleanup opportunities: the largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step. | Cleanup locations are matched by name and location; Git status is checked locally, not against the remote. Contents, ages and backups are not verified, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations (such as Windows Update downloads) are matched. |
-   | **Explain this folder** | Selected folder: how the subfolders and files of the folder open in the space map divide it, and its largest nested folders. | Needs a folder below the scan root; selecting it generates an answer when automatic sharing is enabled, otherwise use **Review & summarize**. After scanning at the root, automatic summaries start with **Where did my space go?** |
+   | **Explain this folder** | Selected folder: how the subfolders and files of the folder you select or open divide it, and its largest nested folders. | Needs a folder below the scan root; choosing it generates an answer when automatic sharing is enabled, otherwise the message is reviewed first. A new scan has no chosen folder yet, so its automatic summary answers **Where did my space go?** |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
@@ -446,8 +456,9 @@ Copilot runs in the SDK's empty mode with no tools. Configuration/instruction di
 skills, hooks, host Git operations, MCP apps, extensions, image generation, tool search, schedules,
 memory and session telemetry are disabled. Because the CLI updates independently of DiskVibe, each session
 confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
-Every unexpected tool permission is explicitly rejected. Recommendations are inert,
-selectable, natively formatted text, with no executable actions or automatic links.
+Every unexpected tool permission is explicitly rejected. Recommendations are selectable, natively formatted text
+with no executable actions and no links to websites or files. The only link, **Show in map**, is added by DiskVibe
+after it has matched a path in the answer, with its profile names restored, to a folder in the current scan.
 Each choice's prompt asks for a short answer that opens with the takeaway, not the scan figures, states doubts
 where they affect the advice, and ends with three follow-up questions. **Where did my space go?**, **What can I
 review to free space?** and **Explain this folder** request prioritized steps with why each matters, the manual

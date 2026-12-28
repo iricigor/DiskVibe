@@ -366,7 +366,7 @@
                         <ColumnDefinition Width="7*" MinWidth="480"/>
                     </Grid.ColumnDefinitions>
                     <!-- The answer comes first; the map, folder details and table beside it are its evidence. -->
-                    <Border x:Name="InsightsPane" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                    <Border x:Name="InsightsPane" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="18,12">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/><RowDefinition Height="6*"/>
@@ -383,7 +383,7 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
                             <StackPanel Margin="0,0,0,4">
-                                <DockPanel Margin="0,0,0,8">
+                                <DockPanel Margin="0,0,0,6">
                                     <Button x:Name="InsightsMenuButton" DockPanel.Dock="Right" Style="{StaticResource BreadcrumbButton}" Padding="6,5" Margin="4,0,-6,0"
                                             Click="InsightsMenu_Click" VerticalAlignment="Center" AutomationProperties.Name="More about Copilot insights"
                                             ToolTip="What each analysis does, what is shared, and Copilot setup">
@@ -411,9 +411,9 @@
                                          AutomationProperties.HelpText="{Binding AnalysisTypeDescription}"/>
                             </StackPanel>
                             <Border Grid.Row="1" x:Name="AiResponseCard" Background="{DynamicResource SurfaceBrush}"
-                                    BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="3,0,0,0" CornerRadius="8" Padding="14,12">
+                                    BorderBrush="{DynamicResource SelectedBorderBrush}" BorderThickness="3,0,0,0" CornerRadius="8" Padding="14,8,14,6">
                                 <DockPanel>
-                                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                                    <DockPanel DockPanel.Dock="Top">
                                         <TextBlock DockPanel.Dock="Left" Text="&#x2726;  AI response" Foreground="{DynamicResource LinkBrush}"
                                                    FontSize="12" FontWeight="SemiBold">
                                             <TextBlock.Style>
@@ -431,6 +431,17 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </DockPanel>
+                                    <TextBlock x:Name="AnswerScopeText" DockPanel.Dock="Top" Text="{Binding AnswerScope}" FontSize="12" Foreground="{DynamicResource MutedBrush}"
+                                               TextTrimming="CharacterEllipsis" Margin="0,0,0,4">
+                                        <TextBlock.ToolTip>
+                                            <TextBlock TextWrapping="Wrap" MaxWidth="420"><Run Text="{Binding AnswerScope, Mode=OneWay}"/><LineBreak/><Run Text="Browsing the map or table does not change this answer or send anything to Copilot."/></TextBlock>
+                                        </TextBlock.ToolTip>
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers><DataTrigger Binding="{Binding AnswerScope}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <Button x:Name="CopilotSetupButton" DockPanel.Dock="Bottom" Content="Copilot setup &amp; sign-in help" Style="{StaticResource LinkButton}"
                                             Click="CopilotHelp_Click" HorizontalAlignment="Left" FontSize="12" Margin="0,8,0,0"
                                             Visibility="{Binding ShowCopilotSetup, Converter={StaticResource VisibleWhenTrue}}"/>
@@ -440,13 +451,13 @@
                             </Border>
                             <Grid Grid.Row="2" MaxHeight="180" Margin="0,6,0,0" Visibility="{Binding ShowFollowUps, Converter={StaticResource VisibleWhenTrue}}">
                                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock Text="Continue with a follow-up" Foreground="{DynamicResource LinkBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,2"/>
                                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <ItemsControl x:Name="FollowUpList" ItemsSource="{Binding FollowUps}" Focusable="False">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Button Style="{StaticResource FollowUpChip}" Click="FollowUp_Click" AutomationProperties.Name="{Binding}"
-                                                        ToolTip="Ask Copilot this question about the same folder summary">
+                                                        ToolTip="Ask Copilot this question about the answer above. It uses the data already shared, not the folder selected now.">
                                                     <DockPanel>
                                                         <TextBlock Text="&#xE76C;" FontFamily="Segoe MDL2 Assets" FontSize="9" DockPanel.Dock="Right" VerticalAlignment="Center"
                                                                    Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"/>
@@ -461,7 +472,7 @@
                                 </ScrollViewer>
                             </Grid>
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
-                                <Grid Margin="0,0,0,8">
+                                <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <TextBox x:Name="QuestionInput" Text="{Binding QuestionText, UpdateSourceTrigger=PropertyChanged}"
                                              MaxLength="2000" IsEnabled="{Binding CanAnalyze}" Padding="8,3"
@@ -527,8 +538,8 @@
                             </DockPanel>
                             <Border Grid.Row="1" CornerRadius="8" Background="{DynamicResource PanelBrush}" ClipToBounds="True">
                                 <Grid>
-                                    <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}"
-                                                    AutomationProperties.Name="Space map showing folders and their largest subfolders. Use the folder table below for keyboard navigation."/>
+                                    <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}" HaloBrush="{DynamicResource PanelBrush}"
+                                                    AutomationProperties.Name="Space map showing folders and their largest subfolders. The folder selected in the table is outlined. Use the folder table below for keyboard navigation."/>
                                     <TextBlock Text="{Binding MapHint}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="340" TextAlignment="Center" IsHitTestVisible="False"/>
                                     <!-- The map is empty while scanning, so live disk activity takes its place when monitoring is on. -->
                                     <ScrollViewer x:Name="ScanActivityView" VerticalScrollBarVisibility="Auto" Background="{DynamicResource PanelBrush}">
@@ -554,20 +565,41 @@
                                     BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,10,0,0"
                                     Visibility="{Binding DataContext.HasSnapshot, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource VisibleWhenTrue}}">
                                 <StackPanel>
-                                    <DockPanel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding RecursiveLabel}" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"/>
-                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
-                                    </DockPanel>
-                                    <DockPanel Margin="0,2,0,0">
-                                        <DockPanel.Style>
-                                            <Style TargetType="DockPanel">
-                                                <!-- A drive's path is already its name, and it is not part of a larger folder. -->
-                                                <Style.Triggers><DataTrigger Binding="{Binding Folder.Parent}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
-                                            </Style>
-                                        </DockPanel.Style>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding ShareText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="16,0,0,0"/>
-                                        <TextBlock Text="{Binding Path}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
-                                    </DockPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding RecursiveLabel}" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"/>
+                                                <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,2,0,0">
+                                                <DockPanel.Style>
+                                                    <Style TargetType="DockPanel">
+                                                        <!-- A drive's path is already its name, and it is not part of a larger folder. -->
+                                                        <Style.Triggers><DataTrigger Binding="{Binding Folder.Parent}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                                                    </Style>
+                                                </DockPanel.Style>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding ShareText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="16,0,0,0"/>
+                                                <TextBlock Text="{Binding Path}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" x:Name="ExplainFolderButton" Content="Explain this folder" Click="ExplainFolder_Click"
+                                                Padding="10,3" Margin="16,0,0,0" VerticalAlignment="Center"
+                                                IsEnabled="{Binding DataContext.CanAnalyze, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                ToolTip="{Binding DataContext.ExplainHint, RelativeSource={RelativeSource AncestorType=Window}}" ToolTipService.ShowOnDisabled="True"
+                                                AutomationProperties.Name="{Binding Path, StringFormat=Explain this folder with Copilot: {0}}"
+                                                AutomationProperties.HelpText="{Binding DataContext.ExplainHint, RelativeSource={RelativeSource AncestorType=Window}}">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                    <Style.Triggers>
+                                                        <!-- The whole drive has its own questions, and a missing folder has no data in this scan. -->
+                                                        <DataTrigger Binding="{Binding Folder.Parent}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                        <DataTrigger Binding="{Binding IsMissing}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </Grid>
                                     <TextBlock Text="{Binding Caution}" FontSize="12" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" Margin="0,4,0,0">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">

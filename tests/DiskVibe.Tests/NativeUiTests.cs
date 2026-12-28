@@ -325,22 +325,30 @@ public sealed class NativeUiTests
                         // "Explain this folder" needs a folder below the scan root, so automatic summaries fall back to the default analysis.
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
                         Assert.False(main.CanReview);
-                        Assert.Contains("Open a folder", main.ReviewHint);
-                        main.Navigate(Assert.Single(main.Rows).Folder);
+                        Assert.Contains("Select a folder", main.ReviewHint);
+                        // Opening a folder afterwards is only browsing: it does not become the folder to explain.
+                        var opened = Assert.Single(main.Rows).Folder;
+                        main.Navigate(opened);
+                        Assert.Null(main.FocusFolder);
+                        Assert.False(main.CanReview);
+                        Assert.True(main.ShowFolderAnswer(opened));
                         Assert.True(main.CanReview);
-                        Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
-                        Assert.Contains("\"Explain this folder\" sends the open folder", main.AutoSummaryDescription);
+                        Assert.Same(opened, main.FocusFolder);
+                        Assert.Contains(opened.Path, main.AnalysisTypeDescription);
+                        Assert.Contains("\"Explain this folder\" sends the folder you choose", main.AutoSummaryDescription);
                         var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
                         main.PresentSnapshot(fallback, Children());
                         expectedSummaryKind = AnalysisKind.LargestFolders;
                         await main.SummarizeCompletedScanAsync(fallback, true);
                         await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
+                        // The selected question matches the answer that the new scan starts with.
+                        Assert.Equal(AnalysisKind.LargestFolders, main.SelectedAnalysisType.Kind);
                         Assert.Equal("Where did my space go?", main.AnalysisCaption);
-                        main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
                     });
 
                     RunWithDispatcher(() => VerifyInsightSwitchingAsync(snapshot, history, performanceSettingsPath));
+                    RunWithDispatcher(() => VerifyAnswerLinksAsync(history, performanceSettingsPath));
                     waitForCancellation = false;
                     RunWithDispatcher(() => VerifyHistoryAndComparisonAsync(main, directory, history, sent));
                     Assert.Equal(7, sent.Count);
@@ -562,21 +570,64 @@ public sealed class NativeUiTests
             Assert.Equal(conversation, main.AnalysisText);
             Assert.Equal(4, sent.Count);
 
-            main.Navigate(snapshot.Folders.First(f => f.Parent == snapshot.Root));
+            Assert.Equal($"About the whole drive: {snapshot.Volume.DisplayName}", main.AnswerScope);
+            var outer = snapshot.Folders.First(f => f.Parent == snapshot.Root);
+            var nested = snapshot.Folders.First(f => f.Parent == outer);
+            main.Navigate(outer);
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
             await main.InsightsTask;
             string folderAnswer = main.AnalysisText;
-            Assert.Equal(AnalysisKind.SelectedFolder, sent[^1].Kind);
-            var nested = snapshot.Folders.First(f => f.Parent == main.FocusFolder);
+            Assert.Equal((AnalysisKind.SelectedFolder, 5), (sent[^1].Kind!.Value, sent.Count));
+            Assert.Equal($"About the folder {outer.Name}: {outer.Path}", main.AnswerScope);
+            // Browsing is not a question: the answer keeps its folder, and follow-ups keep the data already shared.
             main.Navigate(nested);
+            main.Navigate(outer);
+            main.SelectedRow = Assert.Single(main.Rows);
+            await main.InsightsTask;
+            Assert.Equal((folderAnswer, 5), (main.AnalysisText, sent.Count));
+            Assert.Equal($"About the folder {outer.Name}: {outer.Path}", main.AnswerScope);
+            Assert.Same(outer, main.FocusFolder);
+            await main.AskFollowUpAsync(Assert.Single(main.FollowUps));
+            Assert.Equal(sent[4].SnapshotJson, sent[5].SnapshotJson);
+            Assert.DoesNotContain("private-name", sent[5].Prompt);
+            folderAnswer = main.AnalysisText;
+
+            // Auto-summary already shares this scan, so the button asks about the selected folder at once.
+            Assert.Same(nested, main.Selection!.Folder);
+            FindButton(main, "Explain this folder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Empty(main.AnalysisText);
+            Assert.Empty(main.FollowUps);
+            Assert.Equal($"About the folder {nested.Name}: {nested.Path}", main.AnswerScope);
             await main.InsightsTask;
             Assert.NotEqual(folderAnswer, main.AnalysisText);
-            Assert.NotEqual(sent[^2].SnapshotJson, sent[^1].SnapshotJson);
+            Assert.NotEqual(sent[5].SnapshotJson, sent[6].SnapshotJson);
+            Assert.DoesNotContain("private-name", sent[6].Prompt);
+            // Asking again about the first folder returns to its conversation without sending anything.
+            Assert.True(main.ShowFolderAnswer(outer));
+            await main.InsightsTask;
+            Assert.Equal((folderAnswer, 7), (main.AnalysisText, sent.Count));
+            Assert.Equal($"About the folder {outer.Name}: {outer.Path}", main.AnswerScope);
 
             main.AutoSummarize = false;
-            main.PresentSnapshot(snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) }, Children());
+            var manual = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) };
+            main.PresentSnapshot(manual, Children());
+            Assert.Equal("", main.AnswerScope);
+            // Without Auto-summary a folder needs the reviewed message, and nothing changes before it is approved.
+            string introduction = main.AnalysisText;
+            Assert.False(main.ShowFolderAnswer(nested));
+            Assert.Equal((AnalysisKind.LargestFolders, introduction, 7), (main.SelectedAnalysisType.Kind, main.AnalysisText, sent.Count));
+            Assert.Null(main.FocusFolder);
+            var reviewed = AnalysisPayloadBuilder.Build(manual, AnalysisKind.SelectedFolder, maskProfiles: true, folder: nested);
+            await main.ExplainFolderAsync(manual, nested, reviewed);
+            Assert.Same(reviewed, sent[^1]);
+            Assert.Equal(("Explain this folder", $"About the folder {nested.Name}: {nested.Path}"), (main.AnalysisCaption, main.AnswerScope));
+            Assert.Contains($"Answer for {nested.Path}", main.AnalysisText);
+            // A message reviewed for an earlier scan is never sent.
+            await main.ExplainFolderAsync(snapshot, outer, reviewed);
+            Assert.Contains("Nothing was sent", main.AnalysisStatus);
+            Assert.Equal($"About the folder {nested.Name}: {nested.Path}", main.AnswerScope);
             int count = sent.Count;
+            Assert.Equal(8, count);
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
             Assert.Empty(main.FollowUps);
             Assert.Contains("Review & summarize", main.AnalysisText);
@@ -678,6 +729,147 @@ public sealed class NativeUiTests
     }
 
     /// <summary>
+    /// "Show in map" is offered for recommended folders that this scan really holds, and leads to them wherever they are.
+    /// It only navigates: the answer, its scope and its conversation stay as they are.
+    /// </summary>
+    private static async Task VerifyAnswerLinksAsync(ScanHistoryStore history, string settingsPath)
+    {
+        var folders = new List<FolderEntry>();
+        FolderEntry Folder(string path, FolderEntry? parent, long bytes)
+        {
+            folders.Add(new(path, parent) { RecursiveBytes = bytes });
+            return folders[^1];
+        }
+        var root = Folder(@"C:\", null, 100_000);
+        var users = Folder(@"C:\Users", root, 60_000);
+        var profile = Folder(@"C:\Users\private-name", users, 60_000);
+        var videos = Folder(@"C:\Users\private-name\Videos", profile, 40_000);
+        var cache = Folder(@"C:\Users\private-name\Cache", profile, 19_999);
+        var tiny = Folder(@"C:\Users\private-name\Tiny", profile, 1);
+        var packages = Folder(@"C:\Packages", root, 40_000);
+        for (int i = 0; i < 130; i++) Folder($@"C:\Packages\package-{i}", packages, 300 - i);
+        var volume = new VolumeInfo(@"C:\", "UI test", "NTFS", 1_000_000, 500_000);
+        var snapshot = new ScanSnapshot(volume, @"C:\", "Synthetic", DateTimeOffset.Now, TimeSpan.Zero, folders, 0, 0, []);
+        const string answer = """
+            **Caches take most of the space.** Start with `C:\Users\<user-1>\Cache`.
+
+            ## Next steps
+
+            1. **Build cache** – `C:\Users\<user-1>\Cache`, 19.5 KiB
+               - **Why it matters:** the next build creates `C:\Users\<user-1>\Cache` again.
+               - **Check first:** no build is running in `Cache`.
+            2. **Packages** – `C:/packages/package-125/`, 175 B, and `C:\Users\<user-1>\Tiny`, 1 B
+               - **Check first:** nothing uses them.
+            3. **Invented** – `C:\Users\<user-1>\Secret`, 5 GiB, `C:\Users\<user-2>\Cache` and `C:\Users\<user-1>\Cache2`
+               - **Check first:** the whole drive `C:\` is not a folder to open.
+
+            ## Follow-up questions
+
+            - What is stored in `Cache`?
+            """;
+        var sent = new List<AnalysisPayload>();
+        var main = new MainWindow((payload, _, _) => { sent.Add(payload); return Task.FromResult(answer); }, refreshDrives: false, history: history,
+            activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()), performanceSettingsPath: settingsPath);
+        try
+        {
+            main.Drives.Add(volume);
+            main.SelectedDrive = volume;
+            main.PresentSnapshot(snapshot, folders.Where(f => f.Parent is not null).GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+            main.OpenDrive(volume);
+            await main.SummarizeCompletedScanAsync(snapshot, true);
+            await StopPrefetchAsync(main);
+            var view = (MarkdownView)main.FindName("SummaryView");
+            var map = (SpaceMap)main.FindName("Map");
+            var grid = (DataGrid)main.FindName("FolderGrid");
+            var explain = (Button)main.FindName("ExplainFolderButton");
+            // Scrolling to a row and moving the focus need a shown window, so it is shown off-screen.
+            (main.ShowActivated, main.WindowStartupLocation) = (false, WindowStartupLocation.Manual);
+            (main.Left, main.Top, main.Width, main.Height) = (-10_000, -10_000, 1280, 800);
+            main.Show();
+            void Layout()
+            {
+                PumpMessages();
+                main.UpdateLayout();
+            }
+            Drawing? Outline() => ((DrawingVisual)VisualTreeHelper.GetChild(map, 0)).Drawing;
+            Layout();
+
+            // Once in the opening paragraph and once per step; no link for repeated, incomplete, root or invented paths.
+            var links = Descendants(view.Document).OfType<Hyperlink>().ToArray();
+            Assert.Equal([cache, cache, folders.Single(f => f.Name == "package-125"), tiny],
+                links.Select(link => folders.Single(f => System.Windows.Automation.AutomationProperties.GetName(link) == $"Show {f.Path} in map")));
+            Assert.All(links, link =>
+            {
+                Assert.Null(link.NavigateUri);
+                Assert.Equal("Show in map", new TextRange(link.ContentStart, link.ContentEnd).Text);
+            });
+            Assert.Contains("private-name\\Secret", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
+            Assert.Null(Outline());
+            Assert.Equal(Visibility.Collapsed, explain.Visibility);
+            // Tab continues from the answer into its links, without the mouse.
+            view.Focus();
+            view.MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next));
+            Assert.Same(links[0], System.Windows.Input.FocusManager.GetFocusedElement(main));
+
+            var document = view.Document;
+            var state = (main.AnalysisText, main.AnswerScope, main.AnalysisCaption, main.AnalysisStatus, string.Join("|", main.FollowUps), main.FocusFolder, sent.Count);
+            Assert.Equal("About the whole drive: UI test (C:)", main.AnswerScope);
+            void Show(int link, FolderEntry folder, FolderEntry? tile, bool drawn = true)
+            {
+                // A filter for another folder must not hide the one that was asked for.
+                main.Search = "no matching folder";
+                links[link].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+                Layout();
+                Assert.Equal((folder.Parent!.Path, ""), (main.CurrentPath, main.Search));
+                Assert.Same(folder, ((FolderRow)grid.SelectedItem).Folder);
+                Assert.Same(folder, ((FolderRow)grid.CurrentCell.Item).Folder);
+                Assert.Same(folder, main.Selection!.Folder);
+                // The row is scrolled into view and has the focus, so the arrow keys, Enter and Backspace continue from it.
+                var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(grid.SelectedItem);
+                Assert.NotNull(row);
+                Assert.InRange(row.TranslatePoint(new(0, row.ActualHeight), grid).Y, 1, grid.ActualHeight);
+                Assert.Same(row, DataGridRow.GetRowContainingElement(Assert.IsType<DataGridCell>(System.Windows.Input.FocusManager.GetFocusedElement(main))));
+                Assert.Equal(Visibility.Visible, explain.Visibility);
+                Assert.Equal($"Explain this folder with Copilot: {folder.Path}", System.Windows.Automation.AutomationProperties.GetName(explain));
+                var outline = Outline();
+                Assert.NotNull(outline);
+                Assert.True(outline.Bounds is { Width: >= 12, Height: >= 12 }, $"The outline of {folder.Path} is only {outline.Bounds}.");
+                Assert.True(new Rect(map.RenderSize).Contains(outline.Bounds), $"The outline of {folder.Path} is cut off: {outline.Bounds} in {map.RenderSize}.");
+                if (drawn) Assert.Same(tile, map.FolderAt(new(outline.Bounds.X + outline.Bounds.Width / 2, outline.Bounds.Y + outline.Bounds.Height / 2)));
+                Assert.Same(document, view.Document);
+                Assert.Equal(state, (main.AnalysisText, main.AnswerScope, main.AnalysisCaption, main.AnalysisStatus, string.Join("|", main.FollowUps), main.FocusFolder, sent.Count));
+            }
+            Show(1, cache, cache);
+            // Going up works as if the folder had been opened by hand.
+            Assert.True(main.CanGoUp);
+            FindButton(main, "Up").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(users.Path, main.CurrentPath);
+            Layout();
+            Assert.Null(Outline());
+            // The 126th largest folder has no tile of its own, so the tile that combines the small folders is outlined.
+            Show(2, folders.Single(f => f.Name == "package-125"), null);
+            // A folder that is too small to be seen on the map still gets a visible outline.
+            Show(3, tiny, null, drawn: false);
+
+            main.SelectedRow = main.Rows.Single(row => row.Folder == videos);
+            Layout();
+            Assert.Same(videos, map.Highlighted);
+            var bounds = Outline()!.Bounds;
+            Assert.Same(videos, map.FolderAt(new(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2)));
+            main.Navigate(root);
+            Layout();
+            Assert.Null(Outline());
+            Assert.Equal(Visibility.Collapsed, explain.Visibility);
+            Assert.Equal(state, (main.AnalysisText, main.AnswerScope, main.AnalysisCaption, main.AnalysisStatus, string.Join("|", main.FollowUps), main.FocusFolder, sent.Count));
+        }
+        finally
+        {
+            main.Close();
+            await main.InsightsTask;
+        }
+    }
+
+    /// <summary>
     /// Saves a scan, changes the folder, rescans and compares: change columns, removed rows, warnings, the reviewed
     /// comparison message and its follow-up, and choosing or deleting saved scans in the history window.
     /// </summary>
@@ -747,6 +939,8 @@ public sealed class NativeUiTests
         PumpMessages();
         Assert.Equal(removed, main.Selection);
         Assert.Contains("Only in the earlier scan", main.Selection!.Caution);
+        Assert.Null(((SpaceMap)main.FindName("Map")).Highlighted);
+        Assert.Equal(Visibility.Collapsed, ((Button)main.FindName("ExplainFolderButton")).Visibility);
         Assert.Equal(("", ""), (removed.ShareText, removed.CountsText));
         FindButton(main, "Open folder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(cache, main.CurrentPath);
@@ -1072,6 +1266,9 @@ public sealed class NativeUiTests
                 content.UpdateLayout();
                 Assert.Equal(size.Width, content.ActualWidth);
                 Assert.Equal(size.Height, content.ActualHeight);
+                double answer = ((MarkdownView)main.FindName("SummaryView")).ActualHeight;
+                Assert.True(answer >= 140, $"Only {answer} is left for the answer text at {size}.");
+                Assert.Equal(Visibility.Visible, ((TextBlock)main.FindName("AnswerScopeText")).Visibility);
                 Assert.True(response.ActualHeight >= 150,
                     $"Response occupies {response.ActualHeight} of {pane.ActualHeight} at {size}; rows: " +
                     string.Join(", ", ((Grid)pane.Child).RowDefinitions.Select(row => row.ActualHeight)));
