@@ -125,6 +125,8 @@
                                 <TextBlock Text="Refresh"/>
                             </StackPanel>
                         </Button>
+                        <Button x:Name="OpenCopilotButton" Content="Ask Copilot" DockPanel.Dock="Right" Click="OpenCopilot_Click" IsEnabled="{Binding CanLeaveResults}"
+                                VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="Ask a disk-usage question without scanning or sharing drive data"/>
                         <ToggleButton x:Name="MonitorButton" DockPanel.Dock="Right" Style="{StaticResource MonitorSwitch}"
                                       IsChecked="{Binding MonitorPerformance, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <Button DockPanel.Dock="Right" Click="History_Click" IsEnabled="{Binding CanChooseDrive}" VerticalAlignment="Center" Margin="0,0,10,0"
@@ -534,9 +536,9 @@
                                 <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <TextBox x:Name="QuestionInput" Text="{Binding QuestionText, UpdateSourceTrigger=PropertyChanged}"
-                                             MaxLength="2000" IsEnabled="{Binding CanAnalyze}" Padding="8,3"
+                                             MaxLength="2000" IsEnabled="{Binding CanTypeQuestion}" Padding="8,3"
                                              AutomationProperties.Name="Disk analysis question"
-                                             ToolTip="Disk-analysis questions only. Known profile paths are masked; other text is not anonymized. The first question previews scan data; later questions reuse the shared data."/>
+                                             ToolTip="Disk-analysis questions only. Without a scan, only your typed question is sent. With a scan, the first question previews data; later questions reuse the shared data. Known profile paths are masked; other text is not anonymized."/>
                                     <TextBlock Text="Ask about disk usage or safe cleanup" FontSize="11" Margin="9,0"
                                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                                IsHitTestVisible="False" TextTrimming="CharacterEllipsis">

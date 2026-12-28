@@ -141,8 +141,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    and selects it in the table. It appears only when that exact path is a folder in the current scan, so a path that
    Copilot got wrong has no link. It only navigates: nothing is sent, opened in Windows or changed.
    The line at the top of the answer says what it is about: the whole drive, one named folder, or the changes since an
-   earlier scan. Browsing the map or table, or starting or stopping a comparison, never changes the answer, its
-   conversation or what Copilot has been told.
+   earlier scan. Browsing the map or table never changes the answer, its conversation or what Copilot has been told.
+   Starting a comparison requests or restores its own AI answer when Auto-summary is on; stopping a comparison
+   keeps the completed answer pinned to those scans.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
    (up to 2,000 characters). Before the first answer, the selected choice's scan data and your question
@@ -151,6 +152,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    A replacement system prompt restricts all AI requests to disk analysis and safe manual cleanup,
    instructs Copilot to refuse unrelated requests, and treats paths and earlier answers as untrusted data.
    This is an instruction to the model, not a guarantee of perfect topic filtering; AI answers still require review.
+   **Ask Copilot** on This PC opens the question box without requiring a scan. Without a scan, questions and
+   follow-ups share only your typed text and the earlier answer, not drive or folder data. These questions remain
+   limited to disk usage and safe cleanup; typed text is not anonymized when there is no scan context.
    Copilot insights are marked with an **AI** badge and a distinct response card. Follow-up questions appear
    as compact chat buttons below the answer without covering it; Copilot is asked to keep each to eight words
    and 60 characters, without full paths or repeated sizes.
@@ -211,8 +215,11 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
     changed, either scan was incomplete, or the saved scan is newer. **Totals and limits** shows the drive totals, the
     open folder's own change and the limits of the saved scan. **Stop comparing** returns to the plain view.
 
-    Comparing is local. While comparing, **What changed? Ask Copilot…** previews a bounded comparison message and sends
-    it only after you confirm. The answer leads with what grew and what to do about it.
+    The change data is computed locally. With **Auto-summary** on, comparing also sends both scans' totals,
+    warnings and up to 100 profile-masked folder changes for an AI summary. Completed comparison answers and
+    follow-up conversations are cached for this scan; reopening the same comparison does not request another answer.
+    With Auto-summary off, comparison remains local unless a cached answer exists or you use
+    **What changed? Ask Copilot…** to preview and confirm a message. The answer leads with what grew and what to do about it.
 
     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
     and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
@@ -499,8 +506,9 @@ A follow-up question resends exactly the JSON snapshot the conversation already 
 masking and root choices), the name of its analysis, the question, and up to 6,000 characters of the
 earlier answer.
 
-**What changed? Ask Copilot…** is available only while comparing and always opens the same review dialog.
-It sends comparison instructions and a bounded JSON comparison:
+**What changed? Ask Copilot…** is available only while comparing and opens the same review dialog.
+Starting a comparison also requests this summary automatically when Auto-summary is on. The message contains
+comparison instructions and a bounded JSON comparison:
 
 - Drive identifier, filesystem, capacity and scope; for both scans their capture time, scan method, status,
   measured size, used and free space, file count and accounting rules, plus how many folders the saved scan kept.

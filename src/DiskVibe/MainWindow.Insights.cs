@@ -8,6 +8,10 @@ public partial class MainWindow
 {
     private sealed record Insight(AnalysisPayload Payload, string Text, IReadOnlyList<string> Questions, string Status);
     private readonly Dictionary<(AnalysisKind Kind, FolderEntry? Folder), Insight> _insights = [];
+    private readonly Dictionary<string, Insight> _comparisonInsights = [];
+    private string? _conversationComparisonKey;
+    private bool _analysisIsComparison;
+    private int _answerRequest;
     private CancellationTokenSource? _insightCancellation;
     private bool _insightsEnabled;
     private FolderEntry? _explainedFolder;
@@ -21,7 +25,8 @@ public partial class MainWindow
     /// <summary>True when choosing a question sends its data at once: Auto-summary is on and has already shared this scan.</summary>
     private bool SharesWithoutReview => AutoSummarize && _insightsEnabled;
 
-    private string ScopeOf(AnalysisPayload payload) => payload is { Kind: AnalysisKind.SelectedFolder, Subject: { } path }
+    private string ScopeOf(AnalysisPayload payload) => payload.IsStandaloneQuestion ? "General disk advice; no scan data shared"
+        : payload is { Kind: AnalysisKind.SelectedFolder, Subject: { } path }
         ? FolderScope(payload.RestoreProfiles(path)) : DriveScope;
     private string DriveScope => _snapshot is { } scan ? $"About the whole drive: {scan.Volume.DisplayName}" : "";
     private static string ChangesScope(ScanComparison comparison) =>
@@ -31,6 +36,7 @@ public partial class MainWindow
 
     private void SelectAnalysis(AnalysisType type)
     {
+        _answerRequest++;
         _analysisType = type;
         NotifyAnalysisType();
         ShowSelectedInsight();
@@ -68,6 +74,8 @@ public partial class MainWindow
     {
         _insightCancellation?.Cancel();
         _insights.Clear();
+        _comparisonInsights.Clear();
+        _conversationComparisonKey = null;
         _insightsEnabled = false;
         _explainedFolder = null;
         // The new scan starts with an answer about the whole drive, so its question must be the selected one.
@@ -93,6 +101,7 @@ public partial class MainWindow
         _conversation = "";
         _conversationPayload = null;
         _conversationIsComparison = false;
+        _conversationComparisonKey = null;
         FollowUps.Clear();
         AnalysisCaption = SelectedAnalysisType.Name;
         AnswerScope = !SelectedAnalysisType.NeedsFolder ? DriveScope : FocusFolder is { } folder ? FolderScope(folder.Path) : "";
@@ -116,6 +125,7 @@ public partial class MainWindow
         _conversation = insight.Text;
         _conversationPayload = insight.Payload;
         _conversationIsComparison = false;
+        _conversationComparisonKey = null;
         AnalysisText = insight.Text;
         AnalysisCaption = insight.Payload.Type?.Name ?? "";
         AnswerScope = ScopeOf(insight.Payload);
@@ -128,6 +138,7 @@ public partial class MainWindow
     private void StartInsights()
     {
         if (!SharesWithoutReview || _snapshot is not { } snapshot || IsScanning
+            || _conversationIsComparison || _conversationPayload is { IsStandaloneQuestion: true }
             || IsAnalyzing || _insightCancellation is not null || _lifetime.IsCancellationRequested) return;
         InsightsTask = FetchInsightsAsync(snapshot);
     }
@@ -176,7 +187,7 @@ public partial class MainWindow
                 if (!ReferenceEquals(_snapshot, snapshot)) return;
                 _insights[key] = insight;
                 // Background completions never switch the selected answer or its follow-up context.
-                if (InsightKey == key && !_conversationIsComparison) ShowInsight(insight);
+                if (InsightKey == key && !_conversationIsComparison && _conversationPayload is not { IsStandaloneQuestion: true }) ShowInsight(insight);
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
