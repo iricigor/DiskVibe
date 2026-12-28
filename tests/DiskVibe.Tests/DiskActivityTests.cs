@@ -200,6 +200,216 @@ public sealed class DiskActivityTests
         monitor.EndScan("Completed");
     }
 
+    [Theory]
+    [InlineData(DriveMedia.Hdd, 100, 201, DiskPressureState.Slow)]
+    [InlineData(DriveMedia.Hdd, 100, 226, DiskPressureState.Slow)]
+    [InlineData(DriveMedia.Ssd, 99, 13, DiskPressureState.Busy)]
+    // 100% active time alone is never a problem, and neither is one slow request on an otherwise idle disk.
+    [InlineData(DriveMedia.Hdd, 100, 42, DiskPressureState.Busy)]
+    [InlineData(DriveMedia.Hdd, 60, 400, DiskPressureState.Normal)]
+    // A solid-state disk is slow much earlier; an unknown type gets the benefit of the doubt.
+    [InlineData(DriveMedia.Nvme, 100, 60, DiskPressureState.Slow)]
+    [InlineData(DriveMedia.Hdd, 100, 60, DiskPressureState.Busy)]
+    [InlineData(DriveMedia.Unknown, 100, 60, DiskPressureState.Busy)]
+    [InlineData(DriveMedia.Unknown, 100, 150, DiskPressureState.Slow)]
+    public void DiskIsSlowOnlyWhenBusyAndRespondingSlowly(DriveMedia media, double active, double response, DiskPressureState expected)
+    {
+        var pressure = new DiskPressure();
+        for (int i = 1; i < DiskPressure.Required; i++)
+        {
+            pressure.Add(Disk("0 D:", active, 0, response), media);
+            Assert.Equal(DiskPressureState.Measuring, pressure.State);
+        }
+        pressure.Add(Disk("0 D:", active, 0, response), media);
+        Assert.Equal(expected, pressure.State);
+    }
+
+    [Fact]
+    public void SlowStateNeedsSustainedSlownessAndClearRecovery()
+    {
+        var pressure = new DiskPressure();
+        DiskPressureState Add(int count, double active, double response)
+        {
+            for (int i = 0; i < count; i++) pressure.Add(Disk("0 D:", active, 0, response), DriveMedia.Hdd);
+            return pressure.State;
+        }
+        // Repeated short spikes are not sustained.
+        for (int i = 0; i < 10; i++)
+        {
+            Add(4, 100, 300);
+            Assert.NotEqual(DiskPressureState.Slow, Add(6, 100, 20));
+        }
+        Assert.Equal(DiskPressureState.Slow, Add(DiskPressure.Window, 100, 210));
+        // Values hovering around the limit, or a pause between bursts, do not switch the state off and on.
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.Equal(DiskPressureState.Slow, Add(1, 95, 60));
+            Assert.Equal(DiskPressureState.Slow, Add(1, 100, 130));
+        }
+        Assert.Equal(DiskPressureState.Slow, Add(5, 5, 8));
+        Assert.Equal(DiskPressureState.Slow, Add(4, 100, 210));
+        Assert.Equal(DiskPressureState.Slow, Add(DiskPressure.RecoveryRequired - 1, 5, 8));
+        Assert.Equal(DiskPressureState.Normal, Add(1, 5, 8));
+        // Answering quickly again is a recovery too, even while the disk stays busy.
+        Assert.Equal(DiskPressureState.Slow, Add(DiskPressure.Window, 100, 210));
+        Assert.Equal(DiskPressureState.Busy, Add(DiskPressure.RecoveryRequired, 100, 12));
+    }
+
+    [Fact]
+    public void MissingCountersAreNeitherHealthyNorAProblem()
+    {
+        var known = Disk("0 D:", 100, 0, 210);
+        DiskActivity[] missing =
+        [
+            known with { ActivePercent = null },
+            known with { ResponseMilliseconds = null },
+            // Zero is what Windows reports without a completed request, so it is no measurement unless transfers confirm it.
+            known with { ResponseMilliseconds = 0, TransfersPerSecond = null },
+            new DiskActivity("0 D:")
+        ];
+        foreach (var sample in missing)
+        {
+            var pressure = new DiskPressure();
+            for (int i = 0; i < DiskPressure.Window; i++) pressure.Add(sample, DriveMedia.Hdd);
+            Assert.Equal(DiskPressureState.Unavailable, pressure.State);
+            // A verdict from before does not outlive its values, and returning values are judged again.
+            for (int i = 0; i < DiskPressure.Window; i++) pressure.Add(known, DriveMedia.Hdd);
+            Assert.Equal(DiskPressureState.Slow, pressure.State);
+            pressure.Add(sample, DriveMedia.Hdd);
+            pressure.Add(sample, DriveMedia.Hdd);
+            Assert.Equal(DiskPressureState.Slow, pressure.State);
+            pressure.Add(sample, DriveMedia.Hdd);
+            Assert.Equal(DiskPressureState.Unavailable, pressure.State);
+        }
+
+        // An idle disk completes no requests: that is a reported value, not a missing one.
+        var idle = new DiskPressure();
+        for (int i = 0; i < DiskPressure.Window; i++) idle.Add(known with { ActivePercent = 0, TransfersPerSecond = 0, ResponseMilliseconds = 0 }, DriveMedia.Hdd);
+        Assert.Equal(DiskPressureState.Normal, idle.State);
+
+        // Busy without completing anything has no measured latency, so it only counts next to measured slow responses.
+        var stalled = known with { TransfersPerSecond = 0, ResponseMilliseconds = 0 };
+        var stuck = new DiskPressure();
+        for (int i = 0; i < DiskPressure.Window; i++) stuck.Add(stalled, DriveMedia.Hdd);
+        Assert.Equal(DiskPressureState.Unavailable, stuck.State);
+        for (int i = 0; i < 3; i++) stuck.Add(known, DriveMedia.Hdd);
+        Assert.Equal(DiskPressureState.Slow, stuck.State);
+    }
+
+    [Fact]
+    public void OwnScanIsNotReportedAsAProblemAndLeavesNoEvidenceBehind()
+    {
+        VolumeInfo[] drives =
+        [
+            new(@"C:\", "System", "NTFS", 100, 50) { Media = DriveMedia.Ssd },
+            new(@"D:\", "Data", "NTFS", 100, 50) { Media = DriveMedia.Hdd },
+            new(@"R:\", "Repos", "ReFS", 100, 50) { Media = DriveMedia.Virtual },
+            new(@"U:\", "Unknown", "NTFS", 100, 50)
+        ];
+        var slow = Sample(Disk("0 C:", 100, 0, 210), Disk("1 D:", 100, 0, 210), Disk("2 R:", 100, 0, 210), Disk("3 U:", 100, 0, 210));
+        using var monitor = new DiskActivityMonitor(() => new FakeSource(slow), () => drives, TimeSpan.FromHours(1));
+        var announced = new List<string>();
+        monitor.PressureChanged += announced.Add;
+        void Apply(int count) { for (int i = 0; i < count; i++) monitor.Apply(slow); }
+        DiskPressureState[] States() => monitor.Disks.Select(d => d.PressureState).ToArray();
+        monitor.Start();
+        Apply(DiskPressure.Window);
+        Assert.All(States(), state => Assert.Equal(DiskPressureState.Slow, state));
+        Assert.Single(announced);
+        announced.Clear();
+
+        // The scanned disk is not judged, nor are disks that could store it or be stored on it. Other disks still are.
+        monitor.BeginScan(@"D:\", "Standard enumeration (2 workers)");
+        Assert.Equal([DiskPressureState.Slow, DiskPressureState.Scanning, DiskPressureState.Scanning, DiskPressureState.Scanning], States());
+        Assert.Equal("C: is continuously busy and responding slowly.", monitor.PressureText);
+        Assert.Equal("DiskVibe's scan can keep this disk busy", monitor.Disks[1].PressureText);
+        Apply(30);
+        Assert.Equal(DiskPressureState.Scanning, monitor.Disks[1].PressureState);
+        monitor.EndScan("Completed");
+        Apply(DiskPressure.SettleSamples + DiskPressure.Required - 1);
+        Assert.Equal([DiskPressureState.Slow, DiskPressureState.Measuring, DiskPressureState.Measuring, DiskPressureState.Measuring], States());
+        Assert.Empty(announced);
+        Apply(1);
+        Assert.All(States(), state => Assert.Equal(DiskPressureState.Slow, state));
+        Assert.StartsWith("D: is continuously busy", Assert.Single(announced));
+
+        // A virtual, unknown or unlisted scan target may load any of the disks.
+        foreach (string root in new[] { @"R:\", @"U:\", @"Z:\" })
+        {
+            monitor.BeginScan(root, "Standard enumeration (2 workers)");
+            Assert.All(States(), state => Assert.Equal(DiskPressureState.Scanning, state));
+            Assert.False(monitor.HasPressure);
+            monitor.EndScan("Completed");
+        }
+    }
+
+    [Fact]
+    public void PressureIsPutIntoWordsAndAnnouncedOnlyWhenItChanges()
+    {
+        VolumeInfo[] drives =
+        [
+            // Little free space is a different matter: it neither causes nor silences the notice.
+            new(@"C:\", "System", "NTFS", 100, 5) { Media = DriveMedia.Ssd },
+            new(@"D:\", "Data", "NTFS", 100, 50) { Media = DriveMedia.Hdd },
+            new(@"E:\", "More data", "NTFS", 100, 50) { Media = DriveMedia.Hdd },
+            new(@"R:\", "Repos", "ReFS", 100, 50) { Media = DriveMedia.Virtual }
+        ];
+        ActivitySample Of(double data, double letterless = 5, double virtualDisk = 5) => Sample(
+            Disk("0 C:", 99, 236 * MiB, 13), Disk("1 D:", 100, 0, data), Disk("2", 100, 0, letterless), Disk("3 R:", 100, 0, virtualDisk));
+        using var monitor = new DiskActivityMonitor(() => new FakeSource(Of(5)), () => drives, TimeSpan.FromHours(1));
+        var announced = new List<string>();
+        monitor.PressureChanged += announced.Add;
+        void Apply(int count, ActivitySample sample) { for (int i = 0; i < count; i++) monitor.Apply(sample); }
+        monitor.Start();
+        Apply(20, Of(5));
+        Assert.False(monitor.HasPressure);
+        Assert.All(monitor.Disks, disk => Assert.Equal("Busy, but no lasting slowdown", disk.PressureText));
+        Assert.Empty(announced);
+
+        Apply(30, Of(210));
+        Assert.Equal("D: is continuously busy and responding slowly.", monitor.PressureText);
+        Assert.Equal("Other work may feel slower. To see what is using a disk, open Resource Monitor in Windows. DiskVibe can't tell.", monitor.PressureDetail);
+        Assert.Equal("D: is busy and responding slowly", monitor.PressureBrief);
+        Assert.Equal("D: is continuously busy and responding slowly. Other work may feel slower.", Assert.Single(announced));
+        Assert.Equal([false, true, false, false], monitor.Disks.Select(d => d.IsSlow));
+
+        Apply(30, Of(210, letterless: 210, virtualDisk: 210));
+        Assert.Equal(["D: is continuously busy and responding slowly.", "Disk 2 (no drive letter) is continuously busy and responding slowly.",
+            "R: is continuously busy and responding slowly."], monitor.PressureText.Split(Environment.NewLine));
+        Assert.EndsWith("A virtual disk is stored on another disk, so its activity also appears there.", monitor.PressureDetail);
+        Assert.Equal("3 disks are busy and responding slowly", monitor.PressureBrief);
+        Assert.Equal(2, announced.Count);
+
+        Apply(30, Of(5));
+        Assert.False(monitor.HasPressure);
+        Assert.Equal("D: is no longer responding slowly. Disk 2 (no drive letter) is no longer responding slowly. R: is no longer responding slowly.", announced[^1]);
+
+        // Lost counters and a failed monitor withdraw the verdict instead of calling the disk healthy.
+        Apply(10, Of(210));
+        Apply(3, new ActivitySample(DateTimeOffset.Now, []) { DiskError = "No counters." });
+        Assert.False(monitor.HasPressure);
+        Assert.Equal("D: can no longer be checked for slowdowns.", announced[^1]);
+        Assert.All(monitor.Disks, disk => Assert.StartsWith("Unavailable", disk.PressureText));
+        Apply(10, Of(210));
+        Assert.True(monitor.HasPressure);
+        monitor.Fail("the counters were removed");
+        Assert.False(monitor.HasPressure);
+        Assert.Equal("Disk monitoring stopped: the counters were removed", monitor.DiskError);
+        Assert.Equal(("n/a", "n/a"), (monitor.Disks[1].Active, monitor.Disks[1].Response));
+
+        int count = announced.Count;
+        monitor.Stop();
+        Assert.Equal(count, announced.Count);
+
+        // Two letters on one disk are one slow disk, not two.
+        monitor.Start();
+        Apply(10, Sample(Disk("1 D: E:", 100, 0, 210)));
+        Assert.Equal("D: and E: share a disk that is continuously busy and responding slowly.", monitor.PressureText);
+        Assert.Equal("Disk 1 (D: E:) is busy and responding slowly", monitor.PressureBrief);
+        monitor.Stop();
+        Assert.False(monitor.HasPressure);
+    }
+
     [Fact]
     public void MonitoringPreferencePersistsAndInvalidSettingsAreReported()
     {

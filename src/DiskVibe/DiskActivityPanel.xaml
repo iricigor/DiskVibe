@@ -35,6 +35,10 @@
                 </StackPanel>
             </UniformGrid>
         </DataTemplate>
+        <Style x:Key="DiskState" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Style.Triggers><DataTrigger Binding="{Binding IsSlow}" Value="True"><Setter Property="FontWeight" Value="SemiBold"/></DataTrigger></Style.Triggers>
+        </Style>
         <Style x:Key="Caption" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
@@ -56,6 +60,7 @@
                     <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" FontSize="11" Foreground="{DynamicResource LinkBrush}" Margin="6,1,0,0"
                                VerticalAlignment="Center" ToolTip="{Binding Note}" Visibility="{Binding HasNote, Converter={StaticResource VisibleWhenTrue}}"/>
                 </StackPanel>
+                <TextBlock Text="{Binding PressureText}" FontSize="11" Style="{StaticResource DiskState}"/>
             </StackPanel>
         </DataTemplate>
         <DataTemplate x:Key="WideRow">
@@ -119,7 +124,19 @@
             <TextBlock Text="{Binding ScanDiskUnavailable}" Visibility="{Binding HasScanDisk, Converter={StaticResource VisibleWhenFalse}}"
                        Style="{StaticResource Muted}" Margin="0,8,0,0"/>
 
-            <!-- One line per disk. DiskActivityRow.Overview is where a disk's activity is put into words. -->
+            <!-- A disk that is slow for the user is said here in both views. Changes are announced once by MainWindow, so this is not a live region. -->
+            <Border x:Name="PressureNotice" Background="{DynamicResource NoticeBackgroundBrush}" BorderBrush="{DynamicResource NoticeBorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="12,8" Margin="0,8,0,2" Visibility="{Binding HasPressure, Converter={StaticResource VisibleWhenTrue}}">
+                <DockPanel>
+                    <TextBlock Text="&#xE916;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="{DynamicResource NoticeForegroundBrush}" Margin="0,1,12,0"/>
+                    <StackPanel>
+                        <TextBlock Text="{Binding PressureText}" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding PressureDetail}" FontSize="12" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- One line per disk: what its activity means, then a few measurements. -->
             <ItemsControl x:Name="DiskSummaries" ItemsSource="{Binding VisibleDisks}" Focusable="False" Margin="0,6,0,0" Grid.IsSharedSizeScope="True"
                           AutomationProperties.Name="Disk activity summary, limited to the scanned drive during a scan"
                           Visibility="{Binding ShowGraphs, Converter={StaticResource VisibleWhenFalse}}">
@@ -128,7 +145,10 @@
                         <Grid Margin="0,2">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="DiskLabel"/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Label}" FontWeight="SemiBold" FontSize="12" ToolTip="{Binding Details}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding Overview}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="12,0,0,0" TextWrapping="Wrap"/>
+                            <WrapPanel Grid.Column="1" Margin="12,0,0,0">
+                                <TextBlock Text="{Binding PressureText}" FontSize="12" Style="{StaticResource DiskState}" Margin="0,0,14,0"/>
+                                <TextBlock Text="{Binding Overview}" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"/>
+                            </WrapPanel>
                         </Grid>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
