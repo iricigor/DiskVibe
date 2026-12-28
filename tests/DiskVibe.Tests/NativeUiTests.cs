@@ -357,6 +357,7 @@ public sealed class NativeUiTests
 
                     RunWithDispatcher(() => VerifyFreeTextQuestionsAsync(snapshot, history, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyScanCancellationAsync(snapshot, performanceSettingsPath));
+                    RunWithDispatcher(() => VerifyIdleDriveRefreshAsync(snapshot, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyAutomaticComparisonAsync(snapshot, performanceSettingsPath));
 
                     var map = new SpaceMap();
@@ -413,12 +414,139 @@ public sealed class NativeUiTests
             thread.SetApartmentState(ApartmentState.STA);
             thread.IsBackground = true;
             thread.Start();
-            await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(45));
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
             if (Directory.Exists(historyFolder)) Directory.Delete(historyFolder, recursive: true);
+        }
+    }
+
+    private static async Task VerifyIdleDriveRefreshAsync(ScanSnapshot snapshot, string settingsPath)
+    {
+        using var release = new ManualResetEventSlim(true);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanCompletion = new TaskCompletionSource<ScanSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        int reads = 0, requests = 0;
+        bool fail = false;
+        long free = 100;
+        var first = snapshot.Volume with { TotalBytes = 1000, FreeBytes = 500 };
+        var second = new VolumeInfo(first.Root == @"Q:\" ? @"P:\" : @"Q:\", "Other drive", "exFAT", 1000, 900);
+        var main = new MainWindow((_, _, _) => { requests++; return Task.FromResult(""); }, refreshDrives: false,
+            activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()), performanceSettingsPath: settingsPath,
+            scan: (_, _, _, _) => { scanEntered.TrySetResult(); return scanCompletion.Task; },
+            readDriveSpace: volume =>
+            {
+                Assert.False(dispatcher.CheckAccess());
+                Interlocked.Increment(ref reads);
+                entered.TrySetResult();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(15)));
+                if (volume.Root != first.Root) return volume;
+                if (fail) throw new IOException("Drive disconnected");
+                return volume with { TotalBytes = 2000, FreeBytes = free };
+            });
+        main.Drives.Add(first);
+        main.Drives.Add(second);
+        main.SelectedDrive = first;
+        main.AutoSummarize = false;
+        var back = (Button)main.FindName("BackToDrivesButton");
+        try
+        {
+            PumpMessages();
+            await main.RefreshDriveSpaceAsync();
+            var refreshed = main.Drives[0];
+            Assert.Equal((2000, 100), (refreshed.TotalBytes, refreshed.FreeBytes));
+            Assert.True(refreshed.IsLowSpace);
+            Assert.Equal("5% free", refreshed.FreePercentText);
+            Assert.Same(refreshed, main.SelectedDrive);
+            Assert.Same(second, main.Drives[1]);
+            Assert.True(main.CanChooseDrive);
+            var order = main.DriveView.Cast<VolumeInfo>().Select(d => d.Root).ToArray();
+
+            release.Reset();
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            free = 1800;
+            var pending = main.RefreshDriveSpaceAsync();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            int before = reads;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal(before, reads);
+            // A selection made while the background query runs must not be undone.
+            main.SelectedDrive = second;
+            release.Set();
+            await pending;
+            Assert.Same(second, main.SelectedDrive);
+            Assert.False(main.Drives[0].IsLowSpace);
+            Assert.Equal(order, main.DriveView.Cast<VolumeInfo>().Select(d => d.Root));
+
+            fail = true;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal(1800, main.Drives[0].FreeBytes);
+            Assert.Contains("out of date", main.Notice);
+            Assert.Contains("Drive disconnected", main.Notice);
+            fail = false;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal("", main.Notice);
+
+            main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
+                .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+            main.OpenDrive(main.Drives[0]);
+            Assert.False(main.ShowDrives);
+            before = reads;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal(before, reads);
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            release.Reset();
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            free = 20;
+            pending = main.RefreshDriveSpaceAsync();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var scanning = main.StartScanAsync();
+            await scanEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(main.ShowDrives);
+            Assert.True(main.IsScanning);
+            before = reads;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal(before, reads);
+            release.Set();
+            await pending;
+            Assert.Equal(1800, main.Drives[0].FreeBytes);
+            scanCompletion.SetCanceled();
+            await scanning;
+            Assert.Same(snapshot.Volume, main.ResultsVolume);
+
+            // Exercise the real ten-second timer, not just its callback.
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            main.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            for (int attempt = 0; attempt < 500 && main.Drives[0].FreeBytes != free; attempt++) await Task.Delay(10);
+            Assert.Equal(free, main.Drives[0].FreeBytes);
+            Assert.True(main.Drives[0].IsLowSpace);
+            Assert.Equal(0, requests);
+
+            release.Reset();
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            free = 1000;
+            pending = main.RefreshDriveSpaceAsync();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            main.Close();
+            release.Set();
+            await pending;
+            Assert.Equal(20, main.Drives[0].FreeBytes);
+            before = reads;
+            await main.RefreshDriveSpaceAsync();
+            Assert.Equal(before, reads);
+        }
+        finally
+        {
+            release.Set();
+            scanCompletion.TrySetCanceled();
+            main.Close();
         }
     }
 

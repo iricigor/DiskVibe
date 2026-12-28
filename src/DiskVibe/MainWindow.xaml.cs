@@ -31,6 +31,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly ScanThroughput _throughput = new();
     private readonly Stopwatch _throughputClock = new();
     private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _driveSpaceTimer = new(DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromSeconds(10) };
+    private readonly Func<VolumeInfo, VolumeInfo> _readDriveSpace;
+    private bool _refreshingDriveSpace;
+    private string _driveSpaceNotice = "";
     private ScanProgress? _scanProgress;
     private string? _throughputHint;
     private VolumeInfo? _scanningVolume;
@@ -337,10 +341,16 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
         ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null,
-        Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>>? scan = null)
+        Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>>? scan = null,
+        Func<VolumeInfo, VolumeInfo>? readDriveSpace = null)
     {
         _analyze = analyze;
         _scan = scan ?? ScanDriveAsync;
+        _readDriveSpace = readDriveSpace ?? (volume =>
+        {
+            var drive = new DriveInfo(volume.Root);
+            return volume with { TotalBytes = drive.TotalSize, FreeBytes = drive.TotalFreeSpace };
+        });
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
         _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
         Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
@@ -375,9 +385,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Map.FolderClicked += Navigate;
         SummaryView.FindFolder = path => _snapshot is { } scan ? FolderLookup.Find(scan.Root, _children, path) : null;
         SummaryView.ShowInMapRequested += ShowInMap;
-        if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
+        _driveSpaceTimer.Tick += async (_, _) => await RefreshDriveSpaceAsync();
+        Loaded += async (_, _) =>
+        {
+            if (refreshDrives) await RefreshDrivesAsync();
+            if (!_lifetime.IsCancellationRequested) _driveSpaceTimer.Start();
+        };
         Closing += (_, _) =>
         {
+            _driveSpaceTimer.Stop();
             _lifetime.Cancel();
             _scanCancellation?.Cancel();
             _analysisCancellation?.Cancel();
@@ -464,6 +480,45 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshDrivesAsync();
+
+    internal async Task RefreshDriveSpaceAsync()
+    {
+        if (!ShowDrives || !CanChooseDrive || _refreshingDriveSpace || _lifetime.IsCancellationRequested) return;
+        _refreshingDriveSpace = true;
+        var drives = Drives.ToArray();
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var updated = new List<(VolumeInfo Original, VolumeInfo Current)>();
+                var errors = new List<string>();
+                foreach (var drive in drives)
+                {
+                    _lifetime.Token.ThrowIfCancellationRequested();
+                    try { updated.Add((drive, _readDriveSpace(drive))); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                    { errors.Add($"{drive.Root}: {ex.Message}"); }
+                }
+                return (updated, errors);
+            }, _lifetime.Token);
+            if (!ShowDrives || !CanChooseDrive || _lifetime.IsCancellationRequested) return;
+            var selectedRoot = SelectedDrive?.Root;
+            foreach (var (original, current) in result.updated)
+            {
+                int index = Drives.IndexOf(original);
+                // A manual refresh may have replaced this card while the capacity query was running.
+                if (index >= 0 && ReferenceEquals(Drives[index], original) && current != original)
+                    Drives[index] = current;
+            }
+            SelectedDrive = Drives.FirstOrDefault(d => string.Equals(d.Root, selectedRoot, StringComparison.OrdinalIgnoreCase));
+            if (Notice == _driveSpaceNotice) Notice = "";
+            _driveSpaceNotice = result.errors.Count == 0 ? ""
+                : $"Could not refresh drive space. Displayed free space may be out of date. {string.Join("  |  ", result.errors)}";
+            if (_driveSpaceNotice.Length > 0) Notice = _driveSpaceNotice;
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        finally { _refreshingDriveSpace = false; }
+    }
 
     private async void Scan_Click(object sender, RoutedEventArgs e) => await StartScanAsync();
 
