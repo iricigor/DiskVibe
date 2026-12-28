@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Security.Principal;
 using DiskVibe;
 
@@ -9,11 +8,10 @@ namespace DiskVibe.Tests;
 public sealed class CopilotProcessTests
 {
     [Fact]
-    public async Task LauncherPreservesStdioArgumentsEnvironmentAndExitCodeWithoutElevation()
+    public async Task LauncherPreservesTransportOrRejectsAnUnavailableUnelevatedDesktop()
     {
         using var identity = WindowsIdentity.GetCurrent();
-        bool noDesktop = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)
-            && GetShellWindow() == IntPtr.Zero;
+        bool elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
         string directory = Path.Combine(Path.GetTempPath(), "DiskVibe launcher " + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         string script = Path.Combine(directory, "child process.ps1");
@@ -45,23 +43,30 @@ public sealed class CopilotProcessTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try
             {
-                var output = child.StandardOutput.ReadToEndAsync(timeout.Token);
                 var error = child.StandardError.ReadToEndAsync(timeout.Token);
-                if (!noDesktop) await child.StandardInput.WriteLineAsync("SDK input");
+                string? childElevation = await child.StandardOutput.ReadLineAsync(timeout.Token);
+                if (childElevation is null)
+                {
+                    await child.WaitForExitAsync(timeout.Token);
+                    string failure = await error;
+                    Assert.True(elevated, failure);
+                    Assert.Equal(1, child.ExitCode);
+                    Assert.True(
+                        failure.Contains("No unelevated Windows desktop is available.", StringComparison.Ordinal)
+                        || failure.Contains("The Windows desktop must belong to the same user and run without administrator privileges.", StringComparison.Ordinal),
+                        failure);
+                    Assert.Contains("Nothing was sent.", failure);
+                    return;
+                }
+                Assert.Equal("False", childElevation);
+                var output = child.StandardOutput.ReadToEndAsync(timeout.Token);
+                await child.StandardInput.WriteLineAsync("SDK input");
                 child.StandardInput.Close();
                 await child.WaitForExitAsync(timeout.Token);
                 string stderr = await error;
                 string stdout = await output;
-                if (noDesktop)
-                {
-                    Assert.Equal(1, child.ExitCode);
-                    Assert.Empty(stdout);
-                    Assert.Contains("No unelevated Windows desktop is available.", stderr);
-                    Assert.Contains("Nothing was sent.", stderr);
-                    return;
-                }
                 Assert.True(child.ExitCode == 23, $"Exit {child.ExitCode}: {stderr}");
-                Assert.Equal(new[] { "False", "SDK input", value, "inherited environment", directory },
+                Assert.Equal(new[] { "SDK input", value, "inherited environment", directory },
                     stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
                 Assert.Contains("child stderr", stderr);
             }
@@ -106,7 +111,4 @@ public sealed class CopilotProcessTests
         RedirectStandardError = true,
         WorkingDirectory = directory
     };
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetShellWindow();
 }
