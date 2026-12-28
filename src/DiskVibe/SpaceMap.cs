@@ -8,14 +8,15 @@ namespace DiskVibe;
 
 public sealed record MapTile(string Name, long Bytes, Brush Color, FolderEntry? Folder)
 {
-    /// <summary>Second-level tiles drawn inside this tile. Their bytes partition this tile's bytes.</summary>
+    /// <summary>Tiles drawn inside this tile. Their bytes partition this tile's bytes.</summary>
     public IReadOnlyList<MapTile> Children { get; init; } = [];
 
     /// <summary>Folders combined into this tile because they are too small to draw on their own.</summary>
     public IReadOnlyList<FolderEntry> Grouped { get; init; } = [];
+    public bool HasSingleHugeFile { get; init; }
 }
 
-/// <summary>Two-level treemap: immediate folders as framed groups, each containing its largest subfolders.</summary>
+/// <summary>Treemap with at most three folder levels, with each group containing its largest subfolders.</summary>
 public sealed class SpaceMap : FrameworkElement
 {
     public static readonly string[] Colors = ["#78B8A0", "#8E9DDF", "#D5B06D", "#A68AC9", "#6BAABB", "#C5878E", "#9CAD73", "#7594B8"];
@@ -102,6 +103,7 @@ public sealed class SpaceMap : FrameworkElement
         Cursor = target?.Folder is null ? Cursors.Arrow : Cursors.Hand;
         ToolTip = target is null ? null
             : $"{target.Label}\n{ByteSize.Format(target.Tile.Bytes)} (logical bytes)"
+                + (target.Tile.HasSingleHugeFile ? "\n" + FolderRow.HugeFileHint : "")
                 + (target.Tile.Folder?.Git is { } git ? "\n" + git.Description : "")
                 + (target.Folder is null ? "" : "\nClick to open");
         using var dc = _overlay.RenderOpen();
@@ -146,32 +148,35 @@ public sealed class SpaceMap : FrameworkElement
         using (_overlay.RenderOpen()) { }
         if (ActualWidth < 1 || ActualHeight < 1 || _tiles.Count == 0) return;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        _cells.AddRange(Layout(_tiles, new Rect(0, 0, ActualWidth, ActualHeight)));
-        foreach (var (tile, cell) in _cells)
+        foreach (var (tile, cell) in Layout(_tiles, new Rect(0, 0, ActualWidth, ActualHeight)))
+            DrawCell(dc, tile, cell, 1, null, "", dpi);
+    }
+
+    private void DrawCell(DrawingContext dc, MapTile tile, Rect cell, int level, FolderEntry? parent, string parentName, double dpi)
+    {
+        _cells.Add((tile, cell));
+        var rect = Deflate(cell, level == 1 ? 2 : 1);
+        if (rect.Width < 1 || rect.Height < 1) return;
+        string label = tile.Folder?.Path ?? (level == 1 ? tile.Name : $"{tile.Name} in {parentName}");
+        var target = tile.Folder ?? parent;
+        var children = level < 3 ? tile.Children.Where(c => c.Bytes > 0).ToArray() : [];
+        if (children.Length == 0 || rect.Width < 72 || rect.Height < 60)
         {
-            var rect = Deflate(cell, 2);
-            if (rect.Width < 1 || rect.Height < 1) continue;
-            string label = tile.Folder?.Path ?? tile.Name;
-            var children = tile.Children.Where(c => c.Bytes > 0).ToArray();
-            if (children.Length == 0 || rect.Width < 72 || rect.Height < 60)
-            {
-                DrawTile(dc, tile, rect, 6, tile.Folder, label, 13, dpi);
-                continue;
-            }
-            var color = tile.Color is SolidColorBrush solid ? solid.Color : System.Windows.Media.Colors.SlateGray;
-            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(105, color.R, color.G, color.B)), null, rect, 6, 6);
-            _hitTargets.Add(new(rect, tile, tile.Folder, label));
-            double badgeWidth = DrawGitBadge(dc, tile.Folder?.Git, rect, dpi);
-            var header = Text($"{tile.Name}  {ByteSize.Format(tile.Bytes)}", 12, LabelBrush, rect.Width - 16 - badgeWidth, dpi);
-            header.SetFontWeight(FontWeights.SemiBold, 0, tile.Name.Length);
-            dc.PushClip(new RectangleGeometry(rect));
-            dc.DrawText(header, new Point(rect.X + 8, rect.Y + (HeaderHeight - header.Height) / 2 + 1));
-            dc.Pop();
-            var inner = new Rect(rect.X + 3, rect.Y + HeaderHeight, rect.Width - 6, rect.Height - HeaderHeight - 3);
-            foreach (var (child, childCell) in Layout(children, inner))
-                DrawTile(dc, child, Deflate(childCell, 1), 3, child.Folder ?? tile.Folder,
-                    child.Folder?.Path ?? $"{child.Name} in {tile.Name}", 11.5, dpi);
+            DrawTile(dc, tile, rect, level == 1 ? 6 : 3, target, label, level == 1 ? 13 : 11.5, dpi);
+            return;
         }
+        var color = tile.Color is SolidColorBrush solid ? solid.Color : System.Windows.Media.Colors.SlateGray;
+        dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(105, color.R, color.G, color.B)), null, rect, 6, 6);
+        _hitTargets.Add(new(rect, tile, target, label));
+        double badgeWidth = DrawGitBadge(dc, tile.Folder?.Git, rect, dpi);
+        var header = Text($"{tile.Name}  {ByteSize.Format(tile.Bytes)}", 12, LabelBrush, rect.Width - 16 - badgeWidth, dpi);
+        header.SetFontWeight(FontWeights.SemiBold, 0, tile.Name.Length);
+        dc.PushClip(new RectangleGeometry(rect));
+        dc.DrawText(header, new Point(rect.X + 8, rect.Y + (HeaderHeight - header.Height) / 2 + 1));
+        dc.Pop();
+        var inner = new Rect(rect.X + 3, rect.Y + HeaderHeight, rect.Width - 6, rect.Height - HeaderHeight - 3);
+        foreach (var (child, childCell) in Layout(children, inner))
+            DrawCell(dc, child, childCell, level + 1, target, tile.Name, dpi);
     }
 
     private void DrawTile(DrawingContext dc, MapTile tile, Rect rect, double radius, FolderEntry? target, string label, double fontSize, double dpi)
@@ -186,7 +191,14 @@ public sealed class SpaceMap : FrameworkElement
         name.SetFontWeight(FontWeights.SemiBold);
         dc.DrawText(name, new Point(rect.X + 7, rect.Y + 5));
         if (rect.Height >= fontSize * 3.3)
-            dc.DrawText(Text(ByteSize.Format(tile.Bytes), fontSize - 1, TileText, rect.Width - 14, dpi), new Point(rect.X + 7, rect.Y + 7 + name.Height));
+        {
+            var detail = Text(tile.HasSingleHugeFile ? FolderRow.HugeFileLabel : ByteSize.Format(tile.Bytes),
+                fontSize - 1, TileText, rect.Width - 14, dpi);
+            dc.DrawText(detail, new Point(rect.X + 7, rect.Y + 7 + name.Height));
+            if (tile.HasSingleHugeFile && rect.Height >= fontSize * 4.8)
+                dc.DrawText(Text(ByteSize.Format(tile.Bytes), fontSize - 1, TileText, rect.Width - 14, dpi),
+                    new Point(rect.X + 7, rect.Y + 9 + name.Height + detail.Height));
+        }
         dc.Pop();
     }
 

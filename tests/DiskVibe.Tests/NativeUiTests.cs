@@ -398,6 +398,9 @@ public sealed class NativeUiTests
                     Assert.Same(small, map.FolderAt(new Point(480, 150)));
                     Assert.Same(snapshot.Root, map.FolderAt(new Point(100, 10)));
                     Assert.Null(map.FolderAt(new Point(650, 150)));
+                    VerifyAdaptiveSpaceMap(main, snapshot);
+                    VerifyHugeSingleFileFolders(main, snapshot);
+                    VerifyFolderActions(snapshot, performanceSettingsPath);
                     var last = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) };
                     main.PresentSnapshot(last, snapshot.Folders.Where(f => f.Parent is not null)
                         .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
@@ -420,6 +423,179 @@ public sealed class NativeUiTests
             Directory.Delete(directory, recursive: true);
             if (Directory.Exists(historyFolder)) Directory.Delete(historyFolder, recursive: true);
         }
+    }
+
+    private static void VerifyAdaptiveSpaceMap(MainWindow main, ScanSnapshot snapshot)
+    {
+        var root = new FolderEntry(snapshot.Scope, null);
+        var first = new FolderEntry(Path.Combine(root.Path, "First"), root);
+        var second = new FolderEntry(Path.Combine(first.Path, "Second"), first);
+        var third = new FolderEntry(Path.Combine(second.Path, "Third"), second);
+        var fourth = new FolderEntry(Path.Combine(third.Path, "Fourth"), third);
+        FolderEntry[] folders = [root, first, second, third, fourth];
+        var scan = new ScanSnapshot(snapshot.Volume, root.Path, snapshot.Method, snapshot.CapturedAt,
+            TimeSpan.Zero, folders, 0, 0, []);
+        var children = folders.Where(f => f.Parent is not null).GroupBy(f => f.Parent!)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var map = (SpaceMap)main.FindName("Map");
+        foreach (var (total, bytes, expanded) in new[] { (10_000L, 5000L, false), (10_000L, 5001L, true),
+            (10_001L, 5000L, false), (10_001L, 5001L, true), (10_000L, 6000L, true) })
+        {
+            root.RecursiveBytes = total;
+            first.RecursiveBytes = bytes + 2000;
+            second.RecursiveBytes = bytes;
+            third.RecursiveBytes = bytes - 500;
+            fourth.RecursiveBytes = bytes - 600;
+            root.DirectBytes = total - first.RecursiveBytes;
+            first.DirectBytes = 2000;
+            second.DirectBytes = 500;
+            third.DirectBytes = 100;
+            main.PresentSnapshot(scan, children);
+            var firstTile = Assert.Single(map.Tiles, tile => tile.Folder == first);
+            var secondTile = Assert.Single(firstTile.Children, tile => tile.Folder == second);
+            Assert.Equal(expanded, secondTile.Children.Count > 0);
+            Assert.Equal(firstTile.Bytes, firstTile.Children.Sum(tile => tile.Bytes));
+            if (expanded)
+            {
+                Assert.Equal(bytes, secondTile.Children.Sum(tile => tile.Bytes));
+                Assert.Empty(Assert.Single(secondTile.Children, tile => tile.Folder == third).Children);
+            }
+        }
+        var rendered = new SpaceMap();
+        rendered.SetTiles(map.Tiles);
+        rendered.Measure(new Size(1000, 600));
+        rendered.Arrange(new Rect(0, 0, 1000, 600));
+        Assert.NotNull(VisualTreeHelper.GetDrawing(rendered));
+        Assert.Same(first, rendered.FolderAt(new Point(100, 10)));
+        Assert.Same(second, rendered.FolderAt(new Point(100, 35)));
+        Assert.Same(third, rendered.FolderAt(new Point(100, 100)));
+        rendered.Highlighted = third;
+        var outline = VisualTreeHelper.GetDrawing((DrawingVisual)VisualTreeHelper.GetChild(rendered, 0));
+        Assert.NotNull(outline);
+        Assert.False(outline.Bounds.IsEmpty);
+        Assert.Same(third, rendered.FolderAt(new Point(outline.Bounds.X + outline.Bounds.Width / 2,
+            outline.Bounds.Y + outline.Bounds.Height / 2)));
+        rendered.Arrange(new Rect(0, 0, 60, 40));
+        Assert.Same(first, rendered.FolderAt(new Point(20, 20)));
+
+        // The depth and threshold are relative to the open folder, not the original scan root.
+        main.Navigate(first);
+        var secondAtTop = Assert.Single(map.Tiles, tile => tile.Folder == second);
+        Assert.NotEmpty(Assert.Single(secondAtTop.Children, tile => tile.Folder == third).Children);
+    }
+
+    private static void VerifyHugeSingleFileFolders(MainWindow main, ScanSnapshot snapshot)
+    {
+        const long MiB = 1L << 20;
+        var root = new FolderEntry(snapshot.Scope, null) { RecursiveBytes = 1024 * MiB, DirectBytes = 512 * MiB };
+        var group = new FolderEntry(Path.Combine(root.Path, "Group"), root) { RecursiveBytes = 512 * MiB, FileCount = 6 };
+        var folders = new List<FolderEntry> { root, group };
+        foreach (var (name, bytes, count) in new[] { ("Absolute", 256 * MiB, 1), ("Relative", 64 * MiB, 1),
+            ("Medium", 40 * MiB, 1), ("Small", 16 * MiB, 1), ("Several", 136 * MiB, 2) })
+            folders.Add(new(Path.Combine(group.Path, name), group)
+                { DirectBytes = bytes, RecursiveBytes = bytes, DirectFileCount = count, FileCount = count });
+        main.PresentSnapshot(new(snapshot.Volume, root.Path, snapshot.Method, snapshot.CapturedAt,
+            TimeSpan.Zero, folders, 0, 0, []), folders.Where(f => f.Parent is not null).GroupBy(f => f.Parent!)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray()));
+        var map = (SpaceMap)main.FindName("Map");
+        var nested = Assert.Single(map.Tiles, tile => tile.Folder == group).Children;
+        Assert.Equal(["Absolute", "Relative"], nested.Where(tile => tile.HasSingleHugeFile).Select(tile => tile.Name));
+        main.Navigate(group);
+        Assert.Equal(["Absolute", "Relative"], main.Rows.Where(row => row.HasSingleHugeFile).Select(row => row.Name));
+        var table = (DataGrid)main.FindName("FolderGrid");
+        var template = ((DataGridTemplateColumn)table.Columns[0]).CellTemplate;
+        foreach (string name in new[] { "Relative", "Medium" })
+        {
+            var row = main.Rows.Single(row => row.Name == name);
+            main.SelectedRow = row;
+            PumpMessages();
+            var label = (TextBlock)main.FindName("SingleHugeFileLabel");
+            Assert.Equal(row.HasSingleHugeFile ? Visibility.Visible : Visibility.Collapsed, label.Visibility);
+            var cell = new ContentPresenter { Content = row, ContentTemplate = template };
+            cell.Measure(new Size(400, 40));
+            cell.Arrange(new Rect(0, 0, 400, 40));
+            var badge = Assert.Single(VisualDescendants(cell).OfType<TextBlock>(), text => text.Text == FolderRow.HugeFileLabel);
+            Assert.Equal(row.HasSingleHugeFile ? Visibility.Visible : Visibility.Collapsed, ((Border)badge.Parent).Visibility);
+        }
+        var rendered = new SpaceMap();
+        rendered.SetTiles(map.Tiles);
+        rendered.Measure(new Size(1000, 600));
+        rendered.Arrange(new Rect(0, 0, 1000, 600));
+        static IEnumerable<GlyphRunDrawing> Glyphs(Drawing drawing)
+        {
+            if (drawing is GlyphRunDrawing glyph) yield return glyph;
+            if (drawing is DrawingGroup group)
+                foreach (var child in group.Children)
+                    foreach (var nested in Glyphs(child)) yield return nested;
+        }
+        Assert.Contains(Glyphs(VisualTreeHelper.GetDrawing(rendered)!),
+            glyph => new string(glyph.GlyphRun.Characters.ToArray()) == FolderRow.HugeFileLabel);
+        main.Navigate(folders.Single(folder => folder.Name == "Relative"));
+        Assert.True(main.Selection!.HasSingleHugeFile);
+        Assert.Equal(FolderRow.HugeFileLabel, Assert.Single(map.Tiles).Name);
+        main.Navigate(folders.Single(folder => folder.Name == "Medium"));
+        Assert.False(main.Selection!.HasSingleHugeFile);
+        Assert.Equal("Files in this folder", Assert.Single(map.Tiles).Name);
+    }
+
+    private static void VerifyFolderActions(ScanSnapshot snapshot, string settingsPath)
+    {
+        var opened = new List<string>();
+        bool fail = false;
+        var main = new MainWindow((_, _, _) => throw new InvalidOperationException("Folder actions must stay local."),
+            refreshDrives: false, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()),
+            performanceSettingsPath: settingsPath, openFolder: path =>
+            {
+                if (fail) throw new System.ComponentModel.Win32Exception("Test viewer failure");
+                opened.Add(path);
+            });
+        try
+        {
+            main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
+                .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+            PumpMessages();
+            var actions = (Button)main.FindName("FolderActionsButton");
+            void ShowActions()
+            {
+                PumpMessages();
+                actions.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.True(actions.ContextMenu.IsOpen);
+                Assert.Equal(main.Selection, actions.ContextMenu.DataContext);
+            }
+            ShowActions();
+            var items = actions.ContextMenu.Items.Cast<MenuItem>().ToArray();
+            Assert.Equal(["Open in File Explorer", "Copy folder path"], items.Select(item => (string)item.Header));
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal([snapshot.Scope], opened);
+            actions.ContextMenu.IsOpen = false;
+            main.SelectedRow = Assert.Single(main.Rows);
+            ShowActions();
+            var selected = main.Selection!;
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Equal(selected.Path, opened[1]);
+            fail = true;
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Contains("Test viewer failure", main.Notice);
+            actions.ContextMenu.IsOpen = false;
+            main.Navigate(selected.Folder);
+            ShowActions();
+            Assert.Equal(selected.Path, ((FolderRow)actions.ContextMenu.DataContext).Path);
+            actions.ContextMenu.IsOpen = false;
+
+            var missing = new FolderEntry(Path.Combine(snapshot.Scope, "Missing"), snapshot.Root);
+            main.SelectedRow = new(missing, Brushes.Gray) { Change = new(missing.Path, FolderChangeKind.Removed, 100, 0) };
+            ShowActions();
+            Assert.False(items[0].IsEnabled);
+            Assert.True(items[1].IsEnabled);
+            actions.ContextMenu.IsOpen = false;
+            main.SelectedRow = new(missing, Brushes.Gray);
+            ShowActions();
+            items[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Assert.Contains("no longer available", main.Notice);
+            Assert.Equal(2, opened.Count);
+            actions.ContextMenu.IsOpen = false;
+        }
+        finally { main.Close(); }
     }
 
     private static async Task VerifyScanCancellationAsync(ScanSnapshot snapshot, string settingsPath)
