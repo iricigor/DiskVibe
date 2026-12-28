@@ -136,6 +136,103 @@ public sealed class PayloadTests : IDisposable
     }
 
     [Fact]
+    public void CleanupPrefersBuildOutputsToWholeRepositoryReviewsWithoutCountingNestedFoldersTwice()
+    {
+        var snapshot = Synthetic(@"C:\",
+        [
+            (@"C:\Work\repo\src\app\bin\Debug", 100), (@"C:\Work\repo\src\app\obj", 40),
+            (@"C:\Work\repo\dist", 60), (@"C:\Work\repo\node_modules\dep\bin", 30),
+            (@"C:\Work\repo\.git\logs", 900), (@"C:\Work\repo\.git\objects\build", 800),
+            (@"C:\Work\repo\source", 5000), (@"C:\Work\archive\source", 50), (@"C:\Work\archive\Cache", 0)
+        ]);
+        foreach (var repo in snapshot.Folders.Where(f => f.Name is "repo" or "archive"))
+            repo.Git = new(GitRemoteStatus.None, repo.Path + @"\.git", null, false, false, null);
+        var payload = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.CleanupOpportunities, false);
+        using var json = JsonDocument.Parse(payload.SnapshotJson);
+        var candidates = json.RootElement.GetProperty("candidates").EnumerateArray().ToArray();
+        Assert.Equal(
+        [
+            @"C:\Work\repo\src\app\bin", @"C:\Work\repo\dist", @"C:\Work\archive",
+            @"C:\Work\repo\src\app\obj", @"C:\Work\repo\node_modules"
+        ], candidates.Select(c => c.GetProperty("path").GetString()));
+        Assert.Equal("280 B", json.RootElement.GetProperty("matchedSize").GetString());
+        var categories = json.RootElement.GetProperty("categories");
+        Assert.Equal("Regenerable build outputs", candidates[0].GetProperty("category").GetString());
+        Assert.Contains("IDE", categories.GetProperty("Regenerable build outputs").GetProperty("safeStep").GetString());
+        Assert.Contains("not source", categories.GetProperty("Regenerable build outputs").GetProperty("checkFirst").GetString());
+        Assert.All(candidates, candidate => Assert.DoesNotContain(candidates, other =>
+            AnalysisPayloadBuilder.IsDescendant(candidate.GetProperty("path").GetString()!, other.GetProperty("path").GetString()!)));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo\bin", GitRemoteStatus.Configured, true)]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo\src\obj", GitRemoteStatus.None, true)]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo\BUILD", GitRemoteStatus.Unchecked, false)]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo2\dist", GitRemoteStatus.Configured, false)]
+    [InlineData(@"C:\Work\repo", @"C:\Tools\bin", GitRemoteStatus.Configured, false)]
+    [InlineData(@"C:\Program Files\repo", @"C:\Program Files\repo\build", GitRemoteStatus.Configured, false)]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo\.git\build", GitRemoteStatus.Configured, false)]
+    [InlineData(@"C:\Work\repo", @"C:\Work\repo\node_modules\dependency\bin", GitRemoteStatus.Configured, false)]
+    public void BuildOutputHintsNeedVerifiedRepositoryContextOutsideProtectedAndDependencyAreas(
+        string repository, string path, GitRemoteStatus status, bool expected)
+    {
+        var snapshot = Synthetic(@"C:\", [(repository, 1), (path, 100)]);
+        snapshot.Folders.Single(f => f.Path == repository).Git = new(status, null, null, false, false, null);
+        using var json = JsonDocument.Parse(AnalysisPayloadBuilder.Build(snapshot, false).SnapshotJson);
+        var cleanup = json.RootElement.GetProperty("folders").EnumerateArray()
+            .Single(f => f.GetProperty("path").GetString() == path).GetProperty("cleanup");
+        Assert.Equal(expected, cleanup.ValueKind != JsonValueKind.Null);
+        if (expected) Assert.Equal("Regenerable build outputs", cleanup.GetProperty("category").GetString());
+    }
+
+    [Fact]
+    public void CleanupCarriesSpecificRestoreAndCloudChecksRatherThanGenericDeletionAdvice()
+    {
+        var snapshot = Synthetic(@"C:\",
+        [
+            (@"C:\Users\alice\.nuget\packages", 100), (@"C:\Users\alice\AppData\Local\npm-cache", 90),
+            (@"C:\Users\alice\OneDrive - Work\Documents", 80), (@"C:\Users\alice\OneDrive\Photos", 70),
+            (@"C:\Users\alice\AppData\Local\Docker", 60), (@"C:\Windows.old", 50),
+            (@"C:\Data\OneDrive", 40)
+        ]);
+        using var json = JsonDocument.Parse(AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.CleanupOpportunities, true).SnapshotJson);
+        var categories = json.RootElement.GetProperty("categories");
+        var nuget = categories.GetProperty("NuGet packages and caches");
+        Assert.Contains("Visual Studio", nuget.GetProperty("safeStep").GetString());
+        Assert.Contains("private feeds", nuget.GetProperty("checkFirst").GetString());
+        Assert.Contains("self-healing", categories.GetProperty("npm download cache").GetProperty("safeStep").GetString());
+        var cloud = categories.GetProperty("OneDrive local copies");
+        Assert.Contains("Free up space, not Delete", cloud.GetProperty("safeStep").GetString());
+        Assert.Contains("sync completed", cloud.GetProperty("checkFirst").GetString());
+        Assert.Contains("not local space savings", cloud.GetProperty("checkFirst").GetString());
+        Assert.Contains("databases", categories.GetProperty("Containers and virtual machines").GetProperty("checkFirst").GetString());
+        Assert.Contains("option to go back", categories.GetProperty("Previous Windows installation").GetProperty("checkFirst").GetString());
+        var candidates = json.RootElement.GetProperty("candidates").EnumerateArray().ToArray();
+        Assert.Equal(6, candidates.Length);
+        Assert.DoesNotContain(candidates, c => c.GetProperty("path").GetString() == @"C:\Data\OneDrive");
+        Assert.DoesNotContain("alice", json.RootElement.ToString());
+    }
+
+    [Fact]
+    public void FolderAdviceIsSharedAcrossAnalysisTypesWithoutAddingFoldersToFollowUps()
+    {
+        var snapshot = Synthetic(@"C:\", [(@"C:\Cache", 100)]);
+        var folder = snapshot.Folders.Single(f => f.Name == "Cache");
+        using var largest = JsonDocument.Parse(AnalysisPayloadBuilder.Build(snapshot, false).SnapshotJson);
+        using var distribution = JsonDocument.Parse(AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SpaceDistribution, false).SnapshotJson);
+        var selectedPayload = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SelectedFolder, false, folder: folder);
+        using var selected = JsonDocument.Parse(selectedPayload.SnapshotJson);
+        var advice = largest.RootElement.GetProperty("folders")[0].GetProperty("cleanup");
+        foreach (var other in new[] { selected.RootElement.GetProperty("folder").GetProperty("cleanup"),
+            distribution.RootElement.GetProperty("topLevelFolders")[0].GetProperty("cleanup") })
+            Assert.Equal(advice.EnumerateObject().Select(p => (p.Name, p.Value.GetString())),
+                other.EnumerateObject().Select(p => (p.Name, p.Value.GetString())));
+        var followUp = AnalysisPayloadBuilder.FollowUp(selectedPayload, "Review cached files.", "What should I keep?");
+        Assert.Equal(selectedPayload.SnapshotJson, followUp.SnapshotJson);
+        Assert.Equal(0, followUp.FolderCount);
+    }
+
+    [Fact]
     public void SelectedFolderCoversOnlyItsSubtreeAndLabelsNestedOverlaps()
     {
         List<(string, long)> files =
