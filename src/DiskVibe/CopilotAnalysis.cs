@@ -11,27 +11,8 @@ public sealed class CopilotAnalysis
     // Both the explicit automatic-summary option and manual review pass an immutable bounded payload.
     public async Task<string> AnalyzeAsync(AnalysisPayload approvedPayload, IProgress<string> progress, CancellationToken ct)
     {
-        string cli = CopilotCli.Find() ?? throw new InvalidOperationException(CopilotCli.NotFoundMessage);
-        string workingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskVibe", "runtime");
-        Directory.CreateDirectory(workingDirectory);
-        // No runtime ships with DiskVibe: it starts the user's installed, signed-in Copilot CLI over stdio.
-        await using var client = new CopilotClient(new CopilotClientOptions
-        {
-            Mode = CopilotClientMode.Empty,
-            ClientInfo = new() { ApplicationName = "DiskVibe" },
-            GitHub = new() { UseLoggedInUser = true },
-            Runtime = CopilotProcess.CreateConnection(cli, BuildEnvironment(), workingDirectory)
-        });
-        try { await client.StartAsync(ct); }
-        catch (Exception ex) when (ex is not OperationCanceledException && ex.Message.Contains("protocol version", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"The installed GitHub Copilot CLI is not compatible with this DiskVibe version ({ex.Message.TrimEnd('.')}). " +
-                "Update the Copilot CLI or DiskVibe, then retry. Nothing was sent.", ex);
-        }
-        var auth = await client.GetAuthStatusAsync(ct);
-        if (!auth.IsAuthenticated)
-            throw new InvalidOperationException("Copilot is not signed in. Sign in externally with GitHub Copilot CLI, then retry. Disk browsing still works. See Copilot setup & sign-in help.");
-
+        await using var client = CreateClient(out var workingDirectory);
+        await StartAndCheckAuthAsync(client, ct);
         await using var session = await client.CreateSessionAsync(CreateReadOnlyOptions(workingDirectory), ct);
         // The CLI updates independently of DiskVibe, so verify the lockdown held before anything is sent.
         await session.Rpc.Tools.InitializeAndValidateAsync(ct);
@@ -93,6 +74,40 @@ public sealed class CopilotAnalysis
                 }
             }
         }
+    }
+
+    internal static async Task CheckAsync(CancellationToken ct)
+    {
+        await using var client = CreateClient(out _);
+        await StartAndCheckAuthAsync(client, ct);
+    }
+
+    private static CopilotClient CreateClient(out string workingDirectory)
+    {
+        string cli = CopilotCli.Find() ?? throw new InvalidOperationException(CopilotCli.NotFoundMessage);
+        workingDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DiskVibe", "runtime");
+        Directory.CreateDirectory(workingDirectory);
+        // No runtime ships with DiskVibe: it starts the user's installed, signed-in Copilot CLI over stdio.
+        return new CopilotClient(new CopilotClientOptions
+        {
+            Mode = CopilotClientMode.Empty,
+            ClientInfo = new() { ApplicationName = "DiskVibe" },
+            GitHub = new() { UseLoggedInUser = true },
+            Runtime = CopilotProcess.CreateConnection(cli, BuildEnvironment(), workingDirectory)
+        });
+    }
+
+    private static async Task StartAndCheckAuthAsync(CopilotClient client, CancellationToken ct)
+    {
+        try { await client.StartAsync(ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException && ex.Message.Contains("protocol version", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"The installed GitHub Copilot CLI is not compatible with this DiskVibe version ({ex.Message.TrimEnd('.')}). " +
+                "Update the Copilot CLI or DiskVibe, then retry. Nothing was sent.", ex);
+        }
+        var auth = await client.GetAuthStatusAsync(ct);
+        if (!auth.IsAuthenticated)
+            throw new InvalidOperationException("GitHub Copilot CLI is installed, but it is not signed in. Nothing was sent.");
     }
 
 #pragma warning disable MCPSDK001 // Explicit opt-outs of experimental features are safety boundaries.

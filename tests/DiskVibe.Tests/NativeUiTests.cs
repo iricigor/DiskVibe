@@ -356,6 +356,7 @@ public sealed class NativeUiTests
                     RunWithDispatcher(() => VerifyComparisonSummaryAsync(history, performanceSettingsPath));
 
                     RunWithDispatcher(() => VerifyFreeTextQuestionsAsync(snapshot, history, performanceSettingsPath));
+                    RunWithDispatcher(() => VerifyCopilotRecoveryAsync(snapshot, history, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyScanCancellationAsync(snapshot, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyIdleDriveRefreshAsync(snapshot, performanceSettingsPath));
                     RunWithDispatcher(() => VerifyAutomaticComparisonAsync(snapshot, performanceSettingsPath));
@@ -991,12 +992,131 @@ public sealed class NativeUiTests
             fail = true;
             await main.AskQuestionAsync("What should I check next?");
             Assert.Contains("Copilot could not answer", main.AnalysisText);
+            Assert.Contains("`/login`", main.AnalysisText);
+            Assert.Contains("copilot -p \"What day is today?\"", main.AnalysisText);
+            Assert.Contains("Re-check Copilot", main.AnalysisText);
             Assert.Equal("Which folders use the most space?", main.QuestionText);
             main.QuestionText = new string('x', 2001);
             Assert.False(main.CanAskQuestion);
             await main.AskQuestionAsync(main.QuestionText);
             await main.AskQuestionAsync(" ");
             Assert.Equal(2, sent.Count);
+        }
+        finally { main.Close(); }
+    }
+
+    private static async Task VerifyCopilotRecoveryAsync(ScanSnapshot snapshot, ScanHistoryStore history, string settingsPath)
+    {
+        var sent = new List<AnalysisPayload>();
+        Exception? failure = new InvalidOperationException(CopilotCli.NotFoundMessage);
+        int checks = 0;
+        var releaseCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var main = new MainWindow((payload, _, _) =>
+        {
+            sent.Add(payload);
+            return failure is { } error ? Task.FromException<string>(error) : Task.FromResult("Recovered answer.");
+        }, refreshDrives: false, history: history, performanceSettingsPath: settingsPath, checkCopilot: async ct =>
+        {
+            checks++;
+            await releaseCheck.Task.WaitAsync(ct);
+            if (failure is { } error) throw error;
+        });
+        try
+        {
+            main.AutoSummarize = false;
+            main.PresentSnapshot(snapshot, snapshot.Folders.Where(f => f.Parent is not null)
+                .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+            var approved = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SelectedFolder, true, folder: snapshot.Root);
+            await main.ExplainFolderAsync(snapshot, snapshot.Root, approved);
+            Assert.Same(approved, Assert.Single(sent));
+            Assert.True(main.ShowCopilotSetup);
+            Assert.Contains("winget install GitHub.Copilot", main.AnalysisText);
+            Assert.Contains("copilot --version", main.AnalysisText);
+            Assert.Contains("COPILOT_CLI_PATH", main.AnalysisText);
+            Assert.Contains("Restart DiskVibe", main.AnalysisText);
+            Assert.Contains("`/login`", main.AnalysisText);
+            Assert.Contains("You do not need to scan again", main.AnalysisText);
+            var help = main.CreateCopilotHelpWindow();
+            try
+            {
+                var instructions = LogicalTreeHelper.GetChildren((DependencyObject)help.Content).OfType<TextBox>().Single();
+                Assert.True(instructions.IsReadOnly);
+                Assert.Equal(ScrollBarVisibility.Auto, instructions.VerticalScrollBarVisibility);
+                Assert.Contains("winget install GitHub.Copilot", instructions.Text);
+                Assert.Contains("/login", instructions.Text);
+                Assert.Contains("copilot -p \"What day is today?\"", instructions.Text);
+                Assert.NotNull(FindButton((DependencyObject)help.Content, "GitHub CLI documentation"));
+            }
+            finally { help.Close(); }
+            ((Button)main.FindName("OpenCopilotButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var content = (FrameworkElement)main.Content;
+            foreach (var size in new[] { new Size(1400, 960), new Size(1100, 760) })
+            {
+                (content.Width, content.Height) = (size.Width, size.Height);
+                PumpMessages();
+                content.Measure(size);
+                content.Arrange(new Rect(size));
+                content.UpdateLayout();
+                var pane = (FrameworkElement)main.FindName("InsightsPane");
+                var recheck = (Button)main.FindName("RecheckCopilotButton");
+                Assert.Equal(Visibility.Visible, recheck.Visibility);
+                Assert.True(((MarkdownView)main.FindName("SummaryView")).ActualHeight >= 100);
+                Assert.True(recheck.TranslatePoint(new Point(0, recheck.ActualHeight), pane).Y <= pane.ActualHeight);
+            }
+            var state = (main.AnalysisText, main.AnalysisStatus, main.AnalysisCaption, main.AnswerScope, main.FocusFolder);
+            var checking = main.RecheckCopilotAsync();
+            PumpMessages();
+            Assert.False(main.CanRecheckCopilot);
+            Assert.False(((Button)main.FindName("RecheckCopilotButton")).IsEnabled);
+            await main.RecheckCopilotAsync();
+            Assert.Equal(1, checks);
+            releaseCheck.SetResult();
+            await checking;
+            Assert.Contains(CopilotCli.NotFoundMessage, main.CopilotCheckText);
+            Assert.True(main.CanRecheckCopilot);
+            Assert.Single(sent);
+            Assert.Equal(state, (main.AnalysisText, main.AnalysisStatus, main.AnalysisCaption, main.AnswerScope, main.FocusFolder));
+
+            failure = new InvalidOperationException("GitHub Copilot CLI is installed, but it is not signed in.");
+            await main.ExplainFolderAsync(snapshot, snapshot.Root, approved);
+            Assert.Contains(failure.Message, main.AnalysisText);
+            Assert.Contains("`/login`", main.AnalysisText);
+            Assert.DoesNotContain("winget install GitHub.Copilot", main.AnalysisText);
+            await main.RecheckCopilotAsync();
+            Assert.Contains(failure.Message, main.CopilotCheckText);
+
+            failure = new IOException("CLI connection closed");
+            await main.RecheckCopilotAsync();
+            Assert.Contains("CLI connection closed", main.CopilotCheckText);
+            Assert.True(main.CanRecheckCopilot);
+            failure = new OperationCanceledException();
+            await main.RecheckCopilotAsync();
+            Assert.Contains("Copilot check failed", main.CopilotCheckText);
+            Assert.True(main.CanRecheckCopilot);
+
+            failure = null;
+            state = (main.AnalysisText, main.AnalysisStatus, main.AnalysisCaption, main.AnswerScope, main.FocusFolder);
+            await main.RecheckCopilotAsync();
+            Assert.Contains("responding and signed in", main.CopilotCheckText);
+            Assert.Contains("No AI query or scan data was sent", main.CopilotCheckText);
+            Assert.Equal(2, sent.Count);
+            Assert.Equal(state, (main.AnalysisText, main.AnalysisStatus, main.AnalysisCaption, main.AnswerScope, main.FocusFolder));
+
+            var retry = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SelectedFolder, true, folder: snapshot.Root);
+            await main.ExplainFolderAsync(snapshot, snapshot.Root, retry);
+            Assert.Same(retry, sent[^1]);
+            Assert.Equal(3, sent.Count);
+            Assert.Equal("Recovered answer.", main.AnalysisText);
+            Assert.False(main.ShowCopilotSetup);
+            Assert.Empty(main.CopilotCheckText);
+            Assert.Same(snapshot.Root, main.FocusFolder);
+            await main.RecheckCopilotAsync();
+            PumpMessages();
+            Assert.False(main.ShowCopilotSetup);
+            Assert.True(main.ShowCopilotRecovery);
+            Assert.Equal(Visibility.Visible, ((FrameworkElement)main.FindName("CopilotRecoveryPanel")).Visibility);
+            Assert.Equal("Recovered answer.", main.AnalysisText);
+            Assert.Equal(3, sent.Count);
         }
         finally { main.Close(); }
     }
@@ -1251,6 +1371,9 @@ public sealed class NativeUiTests
             Assert.Equal(firstAnswer, main.AnalysisText);
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
             Assert.Contains("Cleanup test failure", main.AnalysisText);
+            Assert.Contains("`/login`", main.AnalysisText);
+            Assert.Contains("copilot -p \"What day is today?\"", main.AnalysisText);
+            Assert.Contains("Re-check Copilot", main.AnalysisText);
             Assert.Empty(main.FollowUps);
             // Setup help left the pane's surface, but it returns next to the answer that needs it.
             Assert.True(main.ShowCopilotSetup);
@@ -2000,7 +2123,7 @@ public sealed class NativeUiTests
         var more = (Button)main.FindName("InsightsMenuButton");
         more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.True(more.ContextMenu.IsOpen);
-        Assert.Equal(["What each analysis does", "What is shared with Copilot", "Copilot setup & sign-in help"],
+        Assert.Equal(["What each analysis does", "What is shared with Copilot", "Copilot setup & sign-in help", "Re-check Copilot"],
             more.ContextMenu.Items.Cast<MenuItem>().Select(item => (string)item.Header));
         more.ContextMenu.IsOpen = false;
         Assert.Equal(Visibility.Collapsed, ((Button)main.FindName("CopilotSetupButton")).Visibility);

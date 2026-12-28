@@ -47,7 +47,7 @@ public sealed class CopilotProcessTests
             {
                 var output = child.StandardOutput.ReadToEndAsync(timeout.Token);
                 var error = child.StandardError.ReadToEndAsync(timeout.Token);
-                await child.StandardInput.WriteLineAsync("SDK input");
+                if (!noDesktop) await child.StandardInput.WriteLineAsync("SDK input");
                 child.StandardInput.Close();
                 await child.WaitForExitAsync(timeout.Token);
                 string stderr = await error;

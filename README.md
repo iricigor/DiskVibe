@@ -502,12 +502,26 @@ the request fails without sending anything; restart DiskVibe without
 administrator access to use Copilot. Fast scanning itself remains elevated.
 DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
 it does not collect credentials, require a Microsoft account, or introduce an app login flow.
-Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
-Use **Copilot setup & sign-in help** in the Copilot pane's **⋯** menu for the official instructions; it also
-appears below the answer when a Copilot request fails.
+Use **Copilot setup & sign-in help** in the Copilot pane's **⋯** menu for instructions and the official documentation.
+**Re-check Copilot** is also in that menu. Both actions appear below the answer when a request fails.
+
+1. **Missing CLI or PATH:** in a new PowerShell window, run `winget install GitHub.Copilot`.
+   Open another new PowerShell window and verify `copilot --version`. If already installed but not found,
+   add the folder containing `copilot.exe` to your user `PATH`, or set `COPILOT_CLI_PATH` to its full path.
+   Restart DiskVibe after changing either environment variable.
+2. **Installed but unable to answer:** run `copilot`, enter `/login`, and follow the GitHub sign-in prompts.
+   Ask `What day is today?`, or test from PowerShell with `copilot -p "What day is today?"`.
+   If that fails, check the network and Copilot access for that account. Update a WinGet installation with
+   `winget upgrade GitHub.Copilot`, or use its original installation method; update DiskVibe too if incompatible.
+3. **Return and retry:** choose **Re-check Copilot**. It starts a fresh CLI connection and checks sign-in,
+   with a 30-second timeout; it sends no scan data, makes no AI query, and does not retry analysis automatically.
+   A successful check does not guarantee that an AI query will work. Use **Review & summarize** for the selected
+   analysis or **What changed? Ask Copilot** for a comparison, then review and confirm the new message.
+   For a failed question, enter it again and choose **Ask**. Existing scan results stay available; no rescan is needed.
 
 No Copilot client is started during app launch, scanning, browsing, comparing, payload preview, or
-cancellation of the consent dialog. After a completed scan with automatic summaries enabled,
+cancellation of the consent dialog. The explicit **Re-check Copilot** action starts one only to check CLI readiness and sign-in.
+After a completed scan with automatic summaries enabled,
 or a manually confirmed request, DiskVibe creates a fresh, tool-free Copilot session.
 Manual requests send the **same immutable message instance** shown in the preview.
 Authentication and runtime failures are shown in the guidance panel; local browsing continues.

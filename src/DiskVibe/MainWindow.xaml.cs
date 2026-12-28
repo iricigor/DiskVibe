@@ -42,6 +42,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _scanExplanation = "";
     private double? _scanEstimatedPercent;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
+    private readonly Func<CancellationToken, Task> _checkCopilot;
+    private bool _checkingCopilot;
+    private string _copilotCheckText = "";
     private readonly Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>> _scan;
     private readonly Action<string> _openFolder;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
@@ -294,9 +297,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public FolderRow? Selection => SelectedRow ?? (_currentFolder is { } folder
         ? new FolderRow(folder, OtherBrush) { ScannedBytes = _snapshot?.Root.RecursiveBytes ?? 0 } : null);
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
-    public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); Notify(nameof(ShowCopilotSetup)); } }
+    public string AnalysisStatus
+    {
+        get => _analysisStatus;
+        private set
+        {
+            _analysisStatus = value;
+            CopilotCheckText = "";
+            Notify();
+            Notify(nameof(ShowCopilotSetup));
+            Notify(nameof(ShowCopilotRecovery));
+        }
+    }
     /// <summary>True when the shown answer failed because of Copilot, so its setup help appears with the error.</summary>
     public bool ShowCopilotSetup => AnalysisStatus is CopilotUnavailable or CopilotStopped;
+    public bool ShowCopilotRecovery => ShowCopilotSetup || CopilotCheckText.Length > 0;
+    public bool CanRecheckCopilot => !_checkingCopilot;
+    public string CopilotCheckText
+    {
+        get => _copilotCheckText;
+        private set { _copilotCheckText = value; Notify(); Notify(nameof(ShowCopilotRecovery)); }
+    }
     /// <summary>The scan history and comparison bar on the results page.</summary>
     public bool ShowHistoryBar => HasSnapshot && ShowScanResults;
     public bool IsComparing => _comparison is not null;
@@ -345,9 +366,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null,
         Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>>? scan = null,
         Action<string>? openFolder = null,
-        Func<VolumeInfo, VolumeInfo>? readDriveSpace = null)
+        Func<VolumeInfo, VolumeInfo>? readDriveSpace = null, Func<CancellationToken, Task>? checkCopilot = null)
     {
         _analyze = analyze;
+        _checkCopilot = checkCopilot ?? CopilotAnalysis.CheckAsync;
         _scan = scan ?? ScanDriveAsync;
         _readDriveSpace = readDriveSpace ?? (volume =>
         {
@@ -1441,8 +1463,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 AnalysisStatus = CopilotUnavailable;
                 AnalysisText = question is null
-                    ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "What changed? Ask Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
-                    : $"{prefix}**Copilot could not answer.** {ex.Message}";
+                    ? $"## {subject} unavailable\n\n{CopilotCli.FailureHelp(ex)}"
+                    : $"{prefix}**Copilot could not answer.**\n\n{CopilotCli.FailureHelp(ex)}";
             }
         }
         finally
@@ -1538,15 +1560,86 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void CopilotHelp_Click(object sender, RoutedEventArgs e)
     {
-        ShowInfo("Using GitHub Copilot",
-            "AI is optional. DiskVibe uses the GitHub Copilot CLI already installed on this PC and its existing sign-in; it does not bundle its own copy. It looks for COPILOT_CLI_PATH, then copilot.exe on PATH, then the WinGet install. You also need an eligible GitHub Copilot subscription. There is no DiskVibe account or Microsoft account requirement.\n\n" +
-            "Use the official GitHub Copilot CLI setup and external sign-in instructions. Return here and retry after installing and signing in. The app does not open a terminal, collect passwords, or silently retry requests.\n\n" +
-            "The setup documentation will open in your default browser. Scanning and folder browsing remain available without authentication.");
+        var dialog = CreateCopilotHelpWindow();
+        dialog.Owner = this;
+        dialog.ShowDialog();
+    }
+
+    internal Window CreateCopilotHelpWindow()
+    {
+        var text = new System.Windows.Controls.TextBox
+        {
+            Text = ("AI is optional. DiskVibe uses your installed GitHub Copilot CLI and existing GitHub sign-in. " +
+                "It does not bundle a CLI, collect passwords, or require a Microsoft account. You need Copilot access for your GitHub account.\n\n" +
+                $"1. Install or find the CLI\n\n{CopilotCli.InstallationHelp}\n\n" +
+                $"2. Sign in and test a basic query\n\n{CopilotCli.ConnectionHelp}\n\n" +
+                $"3. Return and retry\n\n{CopilotCli.ReturnHelp}").Replace("`", "").Replace("**", ""),
+            IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 12)
+        };
+        AutomationProperties.SetName(text, "Copilot installation, sign-in, test query, and retry instructions. Select text to copy commands.");
+        var documentation = new System.Windows.Controls.Button { Content = "GitHub CLI documentation", Margin = new Thickness(0, 0, 12, 0) };
+        documentation.Click += OpenCopilotDocumentation_Click;
+        var close = new System.Windows.Controls.Button { Content = "Close", IsCancel = true };
+        var actions = new System.Windows.Controls.WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        actions.Children.Add(documentation);
+        actions.Children.Add(close);
+        var content = new System.Windows.Controls.DockPanel { Margin = new Thickness(20) };
+        System.Windows.Controls.DockPanel.SetDock(actions, System.Windows.Controls.Dock.Bottom);
+        content.Children.Add(actions);
+        content.Children.Add(text);
+        var dialog = new Window
+        {
+            Title = "Copilot setup & sign-in help", Width = 760, Height = 620, MinWidth = 460, MinHeight = 360,
+            Content = content, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        dialog.SetResourceReference(BackgroundProperty, "BackgroundBrush");
+        dialog.SourceInitialized += (_, _) => NativeWindow.ApplyTheme(dialog, IsLightTheme);
+        return dialog;
+    }
+
+    private void OpenCopilotDocumentation_Click(object sender, RoutedEventArgs e)
+    {
         try
         {
             Process.Start(new ProcessStartInfo("https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli") { UseShellExecute = true });
         }
         catch (Win32Exception ex) { Notice = $"Could not open your browser: {ex.Message}. Visit GitHub Docs and search for Copilot CLI setup."; }
+    }
+
+    private async void RecheckCopilot_Click(object sender, RoutedEventArgs e) => await RecheckCopilotAsync();
+
+    internal async Task RecheckCopilotAsync()
+    {
+        if (_checkingCopilot || _lifetime.IsCancellationRequested) return;
+        _checkingCopilot = true;
+        Notify(nameof(CanRecheckCopilot));
+        CopilotCheckText = "Checking the Copilot CLI and sign-in. No scan data is sent...";
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        cts.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await _checkCopilot(cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            CopilotCheckText = "Copilot CLI is responding and signed in. No AI query or scan data was sent. " +
+                "Use Review & summarize, What changed? Ask Copilot, or ask your question again to retry.";
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            CopilotCheckText = "Copilot check timed out. Test the basic query in PowerShell using the setup help, then re-check.";
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException
+            or HttpRequestException or TimeoutException or Win32Exception or Microsoft.Copilot.RemoteRpcException
+            or UnauthorizedAccessException or System.Text.Json.JsonException or AggregateException)
+        {
+            CopilotCheckText = $"Copilot check failed: {ex.Message}. Follow the setup help, then re-check.";
+        }
+        finally
+        {
+            _checkingCopilot = false;
+            Notify(nameof(CanRecheckCopilot));
+        }
     }
 
     private void Updates_Click(object sender, RoutedEventArgs e) =>
