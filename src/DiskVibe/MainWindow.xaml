@@ -461,6 +461,7 @@
                                                 <MenuItem Header="What each analysis does" Click="AnalysisTypes_Click"/>
                                                 <MenuItem Header="What is shared with Copilot" Click="Privacy_Click"/>
                                                 <MenuItem Header="Copilot setup &amp; sign-in help" Click="CopilotHelp_Click"/>
+                                                <MenuItem Header="Re-check Copilot" Click="RecheckCopilot_Click" IsEnabled="{Binding CanRecheckCopilot}"/>
                                             </ContextMenu>
                                         </Button.ContextMenu>
                                         <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="14"/>
@@ -511,9 +512,19 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                    <Button x:Name="CopilotSetupButton" DockPanel.Dock="Bottom" Content="Copilot setup &amp; sign-in help" Style="{StaticResource LinkButton}"
-                                            Click="CopilotHelp_Click" HorizontalAlignment="Left" FontSize="12" Margin="0,8,0,0"
-                                            Visibility="{Binding ShowCopilotSetup, Converter={StaticResource VisibleWhenTrue}}"/>
+                                    <StackPanel x:Name="CopilotRecoveryPanel" DockPanel.Dock="Bottom" Margin="0,8,0,0"
+                                                Visibility="{Binding ShowCopilotRecovery, Converter={StaticResource VisibleWhenTrue}}">
+                                        <WrapPanel>
+                                            <Button x:Name="CopilotSetupButton" Content="Copilot setup &amp; sign-in help" Style="{StaticResource LinkButton}"
+                                                    Click="CopilotHelp_Click" HorizontalAlignment="Left" FontSize="12"
+                                                    Visibility="{Binding ShowCopilotSetup, Converter={StaticResource VisibleWhenTrue}}"/>
+                                            <Button x:Name="RecheckCopilotButton" Content="Re-check Copilot" Style="{StaticResource LinkButton}"
+                                                    Click="RecheckCopilot_Click" IsEnabled="{Binding CanRecheckCopilot}" FontSize="12" Margin="12,0,0,0"
+                                                    ToolTip="Check the installed CLI and sign-in without sending scan data or retrying analysis."/>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding CopilotCheckText}" Style="{StaticResource Muted}" FontSize="12"
+                                                   AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
                                     <local:MarkdownView x:Name="SummaryView" Markdown="{Binding AnalysisText, Mode=OneWay}"
                                                         AutomationProperties.Name="Copilot summary. AI-generated advice requires review."/>
                                 </DockPanel>

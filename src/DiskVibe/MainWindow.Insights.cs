@@ -180,7 +180,7 @@ public partial class MainWindow
                     or Microsoft.Copilot.RemoteRpcException or UnauthorizedAccessException
                     or System.Text.Json.JsonException or AggregateException)
                 {
-                    insight = new(payload, $"## Answer unavailable\n\n{ex.Message}\n\nUse **Review & summarize** to preview a fresh message and retry.",
+                    insight = new(payload, $"## Answer unavailable\n\n{CopilotCli.FailureHelp(ex)}",
                         [], CopilotUnavailable);
                 }
                 cts.Token.ThrowIfCancellationRequested();
