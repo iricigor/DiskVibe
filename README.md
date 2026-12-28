@@ -80,6 +80,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    disk or SSD; hover an icon to see the detected type. The Windows drive carries a Windows badge, and Dev Drives
    (detectable only when running as administrator) a `</>` badge, on top of the storage icon. Drives with
    low free space turn amber with a warning badge.
+   While this page is open and no scan is running, capacity and free space refresh automatically every 10 seconds.
+   This only queries drive space; it does not scan folders or send anything to Copilot. **Refresh** also reloads the drive list.
    **Monitor performance**, next to **Refresh**, says for each physical disk whether it keeps up, with a notice when
    one is busy and responding slowly, and graphs on request (see [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
