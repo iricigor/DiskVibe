@@ -492,8 +492,14 @@ DiskVibe writes the sentence in the comparison bar itself, without Copilot:
 AI requires an eligible GitHub Copilot subscription and the GitHub Copilot CLI installed with an existing external
 [Copilot CLI sign-in](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli).
 DiskVibe starts that CLI rather than bundling its own copy. It uses `COPILOT_CLI_PATH` (an absolute path) if set,
-then the first `copilot.exe` on `PATH`, then the per-user WinGet install. If DiskVibe runs as administrator,
-the CLI it starts runs elevated too; `COPILOT_CLI_PATH` pins a specific executable.
+then the first `copilot.exe` on `PATH`, then the per-user WinGet install. `COPILOT_CLI_PATH` pins a specific executable.
+The CLI always runs without administrator privileges, even when DiskVibe is elevated for fast NTFS scanning.
+A local DiskVibe launcher preserves the SDK's stdio connection and uses a copy of the same user's unelevated
+Windows desktop token, without switching users or requesting credentials.
+It verifies the CLI process before allowing it to run. If Windows cannot provide or use an unelevated token
+(for example, with UAC disabled, no desktop shell, or an app elevated under a different account),
+the request fails without sending anything; restart DiskVibe without
+administrator access to use Copilot. Fast scanning itself remains elevated.
 DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
 it does not collect credentials, require a Microsoft account, or introduce an app login flow.
 Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
