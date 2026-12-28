@@ -37,6 +37,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private bool _showDrives = true;
     private readonly bool _isElevated = IsAdministrator();
     private string _search = "", _scanStatus = "Ready when you are.", _scanDetail = "Choose a drive and start a local, read-only scan.";
+    private string _scanAccounting = "";
+    private bool _showDetails;
+    private FolderRow? _selectedRow;
     private string _notice = "", _scanNotice = "", _analysisStatus = "No summary sent yet.";
     private string _conversation = "";
     private string _questionText = "";
@@ -114,11 +117,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string ResultsTitle => (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
     public string ScanHint => CanCancelAnalysis ? "Starts a new read-only scan. Running Copilot requests are cancelled first."
         : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
-    public string TotalFreeText => Drives.Count == 0 ? "No drives ready" : ByteSize.Format(Drives.Sum(d => d.FreeBytes));
-    public string TotalCapacityText => Drives.Count == 0 ? ""
-        : $"free of {ByteSize.Format(Drives.Sum(d => d.TotalBytes))} across {Drives.Count} {(Drives.Count == 1 ? "drive" : "drives")}";
-    /// <summary>Card columns: the largest file-system group, but at least two so a lone drive is not stretched full width.</summary>
-    public int DriveColumns => Math.Max(2, Drives.GroupBy(d => d.FileSystem).Select(g => g.Count()).DefaultIfEmpty(0).Max());
+    /// <summary>Card columns: one per drive, but at least two so a lone drive is not stretched full width.</summary>
+    public int DriveColumns => Math.Max(2, Drives.Count);
     public bool IsLightTheme
     {
         get => ((App)Application.Current).IsLightTheme;
@@ -223,7 +223,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private VolumeInfo? DisplayVolume => _snapshot?.Volume ?? SelectedDrive;
     public VolumeInfo? ResultsVolume => DisplayVolume;
     public string VolumeSummary => DisplayVolume is { } drive
-        ? $"{ByteSize.Format(drive.UsedBytes)} used  •  {ByteSize.Format(drive.FreeBytes)} free  •  {ByteSize.Format(drive.TotalBytes)} total" : "";
+        ? $"{drive.StateText}  •  {drive.CapacityText}" : "";
     public string ScanStatus { get => _scanStatus; private set { _scanStatus = value; Notify(); } }
     public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); Notify(nameof(ScanDetailToolTip)); } }
     /// <summary>The full progress line, plus what the live speed counts while a scan runs.</summary>
@@ -231,6 +231,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
+    /// <summary>How the scan counted: method, item counts and exclusions. Shown with the other details below the table.</summary>
+    public string ScanAccounting { get => _scanAccounting; private set { _scanAccounting = value; Notify(); } }
+    /// <summary>True when parts of the drive could not be read. The warning and its list stay visible without opening Details.</summary>
+    public bool HasSkippedAreas => _snapshot is { ErrorCount: > 0 };
+    /// <summary>Shows direct sizes, file counts, Git storage and accounting; off by default so the table answers "which folder is big?".</summary>
+    public bool ShowDetails
+    {
+        get => _showDetails;
+        set { if (_showDetails == value) return; _showDetails = value; Notify(); UpdateColumns(); }
+    }
+    /// <summary>The row selected in the folder table.</summary>
+    public FolderRow? SelectedRow
+    {
+        get => _selectedRow;
+        set { if (_selectedRow == value) return; _selectedRow = value; Notify(); Notify(nameof(Selection)); }
+    }
+    /// <summary>The folder described above the table: the selected row, or the open folder when no row is selected.</summary>
+    public FolderRow? Selection => SelectedRow ?? (_currentFolder is { } folder ? new FolderRow(folder, OtherBrush) : null);
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
     public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); Notify(nameof(ShowCopilotSetup)); } }
     /// <summary>True when the shown answer failed because of Copilot, so its setup help appears with the error.</summary>
@@ -278,13 +296,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
         InitializeComponent();
         DriveView = CollectionViewSource.GetDefaultView(Drives);
-        DriveView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(VolumeInfo.FileSystem)));
-        DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.FileSystemOrder), ListSortDirection.Ascending));
-        DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.FileSystem), ListSortDirection.Ascending));
+        // Ordered by drive letter only, so cards keep their place when free space or other values change.
         DriveView.SortDescriptions.Add(new SortDescription(nameof(VolumeInfo.Root), ListSortDirection.Ascending));
         Drives.CollectionChanged += (_, _) =>
         {
-            foreach (var name in new[] { nameof(TotalFreeText), nameof(TotalCapacityText), nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
+            foreach (var name in new[] { nameof(DriveColumns), nameof(ShowAdminBanner) }) Notify(name);
         };
         FollowUps.CollectionChanged += (_, _) => Notify(nameof(ShowFollowUps));
         _throughputTimer.Tick += (_, _) =>
@@ -323,7 +339,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         Notify(nameof(CanCancelAnalysis));
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
-            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(ShowFollowUps),
+            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
             nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
         NotifyComparisonState();
     }
@@ -340,11 +356,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _snapshot = null;
         _currentFolder = null;
         _children.Clear();
+        SelectedRow = null;
         Rows = [];
         Notify(nameof(Rows));
         Map.SetTiles([]);
         QuestionText = "";
         ScanNotice = "";
+        ScanAccounting = "";
         ResetHistory();
         NotifyState();
     }
@@ -416,8 +434,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             }
             ClearSnapshot();
             ScanStatus = "Reading your drive...";
-            ScanDetail = fast ? "Reading raw NTFS MFT records in large batches. No directory traversal or USN journal is required."
-                : "Enumerating folder metadata. Progress is indeterminate because the file count is not known in advance.";
+            ScanDetail = "Reading folder names and sizes only. No files are opened or changed.";
             cts.Token.ThrowIfCancellationRequested();
             var progress = new Progress<ScanProgress>(p =>
             {
@@ -447,7 +464,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             or System.Security.SecurityException or PlatformNotSupportedException)
         {
             ScanStatus = "The drive could not be scanned.";
-            ScanDetail = fast ? "Fast MFT scan did not complete. Turn off Fast NTFS MFT scan on This PC to scan with normal filesystem access; no automatic fallback was performed."
+            ScanDetail = fast ? "The fast scan did not complete. On This PC, open Scan options and turn off Fast NTFS MFT scan to scan with normal filesystem access; no automatic fallback was performed."
                 : "Reconnect or unlock the drive, check permissions, and retry.";
             ScanNotice = ex.Message;
         }
@@ -483,7 +500,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         if (_scanProgress is not { } p) return;
         string speed = _throughput.FoldersPerSecond is null ? "" : $"  /  {_throughput.Text}";
-        ScanDetail = $"{ByteSize.Format(p.Bytes)} logical bytes accounted  /  {p.Elapsed:mm\\:ss} elapsed{speed}  /  {Count(p.ReparseSkipped, "reparse record")} skipped  /  {Count(p.Errors, "error")}";
+        ScanDetail = $"{ByteSize.Format(p.Bytes)} found so far  /  {p.Elapsed:mm\\:ss} elapsed{speed}";
     }
 
     /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
@@ -542,7 +559,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _children = children;
         Navigate(snapshot.Root);
         ScanStatus = $"Scan complete in {snapshot.Elapsed.TotalSeconds:0.0}s  /  {ByteSize.Format(snapshot.Root.RecursiveBytes)} found";
-        ScanDetail = $"{snapshot.Method}  /  {Count(snapshot.Folders.Count, "folder")}  /  {Count(snapshot.Root.FileCount, "file")}  /  {Count(snapshot.ReparseSkipped, "reparse record")} skipped  /  {Count(snapshot.HardLinkAliasesSkipped, "hard-link alias", "hard-link aliases")} excluded  /  {Count(snapshot.ErrorCount, "error")}";
+        ScanDetail = "";
+        ScanAccounting = $"{snapshot.Method}  /  {Count(snapshot.Folders.Count, "folder")}  /  {Count(snapshot.Root.FileCount, "file")}  /  {Count(snapshot.ReparseSkipped, "reparse record")} skipped  /  {Count(snapshot.HardLinkAliasesSkipped, "hard-link alias", "hard-link aliases")} excluded  /  {Count(snapshot.ErrorCount, "error")}";
         if (snapshot.ErrorCount > 0) ScanNotice = "This scan is incomplete: some areas or metadata could not be read. Open Skipped areas for details, or scan again.";
         UpdateHistoryText();
     }
@@ -651,14 +669,23 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void SetComparison(ScanComparison? comparison)
     {
         _comparison = comparison;
-        bool comparing = comparison is not null;
-        BeforeColumn.Visibility = ChangeColumn.Visibility = comparing ? Visibility.Visible : Visibility.Collapsed;
-        // Direct sizes make room for the change columns; the current folder's direct change is summarized above the table.
-        DirectColumn.Visibility = comparing ? Visibility.Collapsed : Visibility.Visible;
         ComparisonWarnings = comparison is null ? "" : string.Join("\n", comparison.Warnings);
         RefreshRows();
         UpdateHistoryText();
         NotifyComparisonState();
+    }
+
+    /// <summary>Folder and Total size are always shown; Details adds the counting columns and a comparison adds the change columns.</summary>
+    private void UpdateColumns()
+    {
+        static Visibility When(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+        bool comparing = _comparison is not null;
+        BeforeColumn.Visibility = ChangeColumn.Visibility = When(comparing);
+        // Direct sizes make room for the change columns; the current folder's direct change is summarized above the table.
+        DirectColumn.Visibility = When(ShowDetails && !comparing);
+        FilesColumn.Visibility = When(ShowDetails);
+        GitStorageColumn.Visibility = When(ShowDetails && _currentFolder is { } folder
+            && _children.GetValueOrDefault(folder)?.Any(f => f.Git is not null) == true);
     }
 
     private void UpdateHistoryText()
@@ -813,6 +840,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void RefreshRows()
     {
+        UpdateColumns();
         if (_currentFolder is null) { Rows = []; Notify(nameof(Rows)); return; }
         var children = _children.GetValueOrDefault(_currentFolder) ?? [];
         var comparison = _comparison;
@@ -826,9 +854,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             var gone = new FolderEntry(missing.Path, _currentFolder);
             if (gone.Name.Contains(Search, StringComparison.OrdinalIgnoreCase)) rows.Add(new(gone, OtherBrush) { Change = missing });
         }
+        // Rows are rebuilt when filtering or comparing; keep the same folder selected if it is still listed.
+        var selected = _selectedRow is { } row ? rows.Find(r => r.Path == row.Path) : null;
         Rows = rows;
-        GitStorageColumn.Visibility = children.Any(f => f.Git is not null) ? Visibility.Visible : Visibility.Collapsed;
         Notify(nameof(Rows));
+        SelectedRow = selected;
+        Notify(nameof(Selection));
         // Direct-file bytes are intentionally not fabricated as a navigable folder row.
     }
 
@@ -1102,7 +1133,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         "When Auto-summary is on, completing a scan sends the selected analysis first, then obtains the other whole-scan insights in the background. Selecting \"Explain this folder\" also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
         "Git candidates are found from .git files and directories during scanning, then checked with up to eight local Git processes. No remote is contacted. Git is optional: failed checks show git · unchecked. Git storage is measured only when its metadata directory is in this scan; worktrees may share it. Remote configuration is not proof of backup and does not make .git safe to delete.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
-        "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
+        "Total sizes include everything scanned inside a folder. Direct sizes count only the files directly inside it. The map uses non-overlapping immediate children plus direct files. Never add nested total sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
         $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. \"What changed? Ask Copilot\" previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
@@ -1196,7 +1227,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void DriveCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        // A click is a press and release on the same card, outside its Properties button.
+        // A click is a press and release on the same card, outside its buttons.
         var pressed = _pressedDrive;
         _pressedDrive = null;
         if ((sender as FrameworkElement)?.DataContext is VolumeInfo drive && ReferenceEquals(drive, pressed) && !IsInsideButton(e.OriginalSource))
@@ -1344,6 +1375,27 @@ public sealed record FolderRow(FolderEntry Folder, Brush Color)
     public long FileCount => Folder.FileCount;
     public string RecursiveLabel => IsMissing ? "—" : ByteSize.Format(RecursiveBytes);
     public string DirectLabel => ByteSize.Format(DirectBytes);
+    /// <summary>The folder's part of the folder that holds it; empty when there is nothing to compare with.</summary>
+    public string ShareText
+    {
+        get
+        {
+            if (IsMissing || Folder.Parent is not { RecursiveBytes: > 0 } parent) return "";
+            double percent = 100.0 * RecursiveBytes / parent.RecursiveBytes;
+            string share = RecursiveBytes == 0 ? "0%" : percent < 0.1 ? "less than 0.1%" : percent < 10 ? $"{percent:0.#}%" : $"{percent:0}%";
+            return $"{share} of {parent.Name}";
+        }
+    }
+    /// <summary>Why the size shown may be wrong or missing; empty when the folder was fully read.</summary>
+    public string Caution => Change?.Kind switch
+    {
+        FolderChangeKind.Removed => "Only in the earlier scan; this scan did not find it.",
+        FolderChangeKind.NotFound => "Not found in this scan, which could not fully read the folder holding it.",
+        _ => Folder.Incomplete ? "Partial: some areas inside could not be read, so this folder can be larger."
+            : Change?.Incomplete == true ? "Partly unreadable in one of the compared scans, so the change may come from unreadable areas." : ""
+    };
+    public string CountsText => IsMissing ? ""
+        : $"Files directly inside: {DirectLabel} ({Folder.DirectFileCount:N0})  •  All files: {FileCount:N0}";
     public string BeforeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? "—" : Change.BeforeText();
     public long BeforeBytes => Change is null ? 0 : Change.Before ?? Change.BeforeBound ?? 0;
     public string ChangeLabel => Change is null ? "" : Change.Kind == FolderChangeKind.Added ? Change.ChangeText() + " (new)" : Change.ChangeText();

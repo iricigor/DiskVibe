@@ -96,7 +96,7 @@ public sealed class NativeUiTests
                     main.Drives.Add(snapshot.Volume);
                     main.Drives.Add(refs);
                     main.SelectedDrive = snapshot.Volume;
-                    Assert.Equal(2, main.DriveView.Groups!.Count);
+                    VerifyStableDriveOrder(main);
                     Assert.True(main.ShowDrives);
                     var updatesButton = (Button)main.FindName("UpdatesButton");
                     Assert.True(System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(updatesButton));
@@ -109,6 +109,8 @@ public sealed class NativeUiTests
                     Assert.True(refs.IsLowSpace);
                     Assert.Equal("14% free", refs.FreePercentText);
                     Assert.False(snapshot.Volume.IsLowSpace);
+                    Assert.Equal(("Low free space", "Enough free space"), (refs.StateText, snapshot.Volume.StateText));
+                    Assert.Equal("Size unknown", (refs with { TotalBytes = 0 }).StateText);
                     // The administrator bar appears only when fast scanning is possible but not yet available.
                     Assert.Equal(!elevated, main.ShowAdminBanner);
                     VerifyDriveIcons(main);
@@ -180,6 +182,7 @@ public sealed class NativeUiTests
                     main.Search = "";
                     Assert.Single(main.Rows);
                     main.Navigate(snapshot.Root);
+                    VerifyFolderDetails(main);
                     main.UpdateLayout();
                     var windowImage = new RenderTargetBitmap(1400, 960, 96, 96, PixelFormats.Pbgra32);
                     windowImage.Render(main);
@@ -190,7 +193,11 @@ public sealed class NativeUiTests
                         var completed = snapshot with { ErrorCount = 1 };
                         main.PresentSnapshot(completed, snapshot.Folders.Where(f => f.Parent is not null)
                             .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+                        // Nothing about an incomplete scan waits behind the Details control.
+                        Assert.False(main.ShowDetails);
                         Assert.Contains("incomplete", main.ScanNotice);
+                        PumpMessages();
+                        Assert.Equal(Visibility.Visible, ((Button)main.FindName("SkippedAreasButton")).Visibility);
                         main.AutoSummarize = false;
                         await main.SummarizeCompletedScanAsync(completed, true);
                         Assert.Empty(sent);
@@ -720,6 +727,10 @@ public sealed class NativeUiTests
         Assert.Contains("used space +9.8 KiB".Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), main.HistoryText);
         Assert.Equal((Visibility.Visible, Visibility.Visible, Visibility.Collapsed),
             (Column("Before").Visibility, Column("Change").Visibility, Column("Direct").Visibility));
+        // Details adds file counts to a comparison, but the change columns keep the place of direct sizes.
+        main.ShowDetails = true;
+        Assert.Equal((Visibility.Visible, Visibility.Visible, Visibility.Collapsed),
+            (Column("Change").Visibility, Column("Files").Visibility, Column("Direct").Visibility));
         var users = Assert.Single(main.Rows, r => r.Folder.Name == "Users");
         Assert.Equal((FolderChangeKind.Grown, 4096L - 428), (users.Change!.Kind, users.ChangeBytes));
         var added = Assert.Single(main.Rows, r => r.Folder.Name == "Added");
@@ -733,6 +744,10 @@ public sealed class NativeUiTests
         Assert.Contains("Files directly inside", main.ComparisonDetail);
         // Removed folders are listed but cannot be opened.
         grid.SelectedItem = removed;
+        PumpMessages();
+        Assert.Equal(removed, main.Selection);
+        Assert.Contains("Only in the earlier scan", main.Selection!.Caution);
+        Assert.Equal(("", ""), (removed.ShareText, removed.CountsText));
         FindButton(main, "Open folder").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.Equal(cache, main.CurrentPath);
 
@@ -820,6 +835,8 @@ public sealed class NativeUiTests
         Assert.False(main.IsComparing);
         Assert.False(main.CanCompareWithPrevious);
         Assert.Equal(Visibility.Visible, Column("Direct").Visibility);
+        main.ShowDetails = false;
+        Assert.Equal(["Folder", "Total size"], VisibleColumns(main));
         Assert.All(main.Rows, r => Assert.Null(r.Change));
 
         var unsaved = after with { CapturedAt = after.CapturedAt.AddMinutes(1) };
@@ -829,6 +846,68 @@ public sealed class NativeUiTests
         Assert.Contains("Saving scans to history is off", main.HistoryText);
         Assert.Single(history.List());
         history.SaveEnabled = true;
+    }
+
+    /// <summary>Drive cards follow the drive letter, whatever the file system or free space, so they never trade places.</summary>
+    private static void VerifyStableDriveOrder(MainWindow main)
+    {
+        VolumeInfo later = new(@"Y:\", "", "NTFS", 1000, 900), earlier = new(@"X:\", "", "exFAT", 1000, 10);
+        main.Drives.Add(later);
+        main.Drives.Add(earlier);
+        string[] Order() => main.DriveView.Cast<VolumeInfo>().Select(drive => drive.Root).ToArray();
+        var order = Order();
+        Assert.Null(main.DriveView.Groups);
+        Assert.Equal(order.Order(StringComparer.OrdinalIgnoreCase), order);
+        main.Drives[main.Drives.IndexOf(later)] = later with { FreeBytes = 1 };
+        main.Drives[main.Drives.IndexOf(earlier)] = earlier with { FreeBytes = 990 };
+        Assert.Equal(order, Order());
+        foreach (string root in new[] { later.Root, earlier.Root }) main.Drives.Remove(main.Drives.Single(drive => drive.Root == root));
+    }
+
+    private static string[] VisibleColumns(MainWindow main) => ((DataGrid)main.FindName("FolderGrid")).Columns
+        .Where(column => column.Visibility == Visibility.Visible).Select(column => (string)column.Header).ToArray();
+
+    /// <summary>The table starts with two columns; Details brings back counting data, and the card follows the selected or open folder.</summary>
+    private static void VerifyFolderDetails(MainWindow main)
+    {
+        PumpMessages();
+        var card = (Border)main.FindName("FolderDetailsCard");
+        var counts = (TextBlock)main.FindName("FolderCounts");
+        var accounting = (StackPanel)main.FindName("AccountingDetails");
+        var toggle = (ToggleButton)main.FindName("TableDetailsToggle");
+        Assert.Equal(["Folder", "Total size"], VisibleColumns(main));
+        Assert.Equal((Visibility.Visible, Visibility.Collapsed, Visibility.Collapsed), (card.Visibility, counts.Visibility, accounting.Visibility));
+        toggle.IsChecked = true;
+        PumpMessages();
+        Assert.Equal(["Folder", "Total size", "Direct", "Files"], VisibleColumns(main));
+        Assert.Equal((Visibility.Visible, Visibility.Visible), (counts.Visibility, accounting.Visibility));
+        Assert.Contains("hard-link aliases", main.ScanAccounting);
+        toggle.IsChecked = false;
+        PumpMessages();
+        Assert.Equal(["Folder", "Total size"], VisibleColumns(main));
+
+        Assert.Equal(main.CurrentPath, main.Selection!.Path);
+        var row = Assert.Single(main.Rows);
+        ((DataGrid)main.FindName("FolderGrid")).SelectedItem = row;
+        PumpMessages();
+        Assert.Equal(row, main.Selection);
+        Assert.Equal(row, card.DataContext);
+        Assert.StartsWith("100% of ", row.ShareText);
+        Assert.Equal("", row.Caution);
+        // Filtering rebuilds the rows: a folder that is still listed stays selected, and a hidden one is no longer described.
+        main.Search = row.Name;
+        Assert.Equal(row.Path, main.Selection!.Path);
+        main.Search = "no matching folder";
+        Assert.Equal(main.CurrentPath, main.Selection!.Path);
+        main.Search = "";
+        main.SelectedRow = Assert.Single(main.Rows);
+        main.Navigate(main.SelectedRow.Folder);
+        Assert.Null(main.SelectedRow);
+        Assert.Equal(main.CurrentPath, main.Selection!.Path);
+        main.Navigate(row.Folder.Parent!);
+
+        var partial = new FolderEntry(row.Path, row.Folder.Parent) { Incomplete = true };
+        Assert.Contains("can be larger", new FolderRow(partial, Brushes.Teal).Caution);
     }
 
     private static void VerifyReadableInertMarkdown()
@@ -969,6 +1048,18 @@ public sealed class NativeUiTests
         double previousWidth = content.Width;
         double previousHeight = content.Height;
         var originalQuestions = main.FollowUps.ToArray();
+        // The most the evidence ever has to hold: a selected folder with a warning, and a recorded activity report.
+        var row = main.Rows[0];
+        bool wasIncomplete = row.Folder.Incomplete;
+        row.Folder.Incomplete = true;
+        main.SelectedRow = row;
+        main.Activity.BeginScan(@"C:\", "Standard enumeration (2 workers)");
+        main.Activity.Start();
+        main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk("0 C:", 40, 3 << 20, response: 4)));
+        main.Activity.EndScan("Completed", TimeSpan.FromSeconds(3));
+        main.Activity.Stop();
+        Assert.True(main.Activity.HasReport);
+        Assert.NotEqual("", main.Selection!.Caution);
         try
         {
             foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800), new Size(1100, 760) })
@@ -1000,6 +1091,23 @@ public sealed class NativeUiTests
                     Assert.True(top >= 0 && top + button.ActualHeight <= scroller.ViewportHeight,
                         $"Follow-up '{button.DataContext}' is clipped at {size}: {top} + {button.ActualHeight} > {scroller.ViewportHeight}.");
                 }
+                // The evidence stays beside the answer, and opening Details must not push any of it out of the pane.
+                foreach (bool details in new[] { true, false })
+                {
+                    main.ShowDetails = details;
+                    PumpMessages();
+                    content.Measure(size);
+                    content.Arrange(new Rect(size));
+                    content.UpdateLayout();
+                    var evidence = (Grid)main.FindName("EvidencePane");
+                    Assert.True(evidence.TranslatePoint(new Point(), pane).X >= pane.ActualWidth, "The answer and its evidence must not overlap.");
+                    double needed = evidence.RowDefinitions.Sum(row => row.ActualHeight);
+                    double least = evidence.RowDefinitions.Sum(row => row.Height.IsStar ? row.MinHeight : row.ActualHeight);
+                    Assert.True(least <= evidence.MinHeight, $"Below {least} the evidence is clipped instead of scrolling (minimum {evidence.MinHeight}) at {size}, details {details}.");
+                    Assert.True(needed <= evidence.ActualHeight + 1,
+                        $"Evidence needs {needed} of {evidence.ActualHeight} at {size}, details {details}; rows: " +
+                        string.Join(", ", evidence.RowDefinitions.Select(row => row.ActualHeight)));
+                }
             }
             // Unexpectedly verbose model output remains reachable without consuming the entire response pane.
             for (int i = 0; i < main.FollowUps.Count; i++)
@@ -1028,6 +1136,8 @@ public sealed class NativeUiTests
             for (int i = 0; i < originalQuestions.Length; i++) main.FollowUps[i] = originalQuestions[i];
             content.Width = previousWidth;
             content.Height = previousHeight;
+            row.Folder.Incomplete = wasIncomplete;
+            main.SelectedRow = null;
         }
     }
 
@@ -1101,7 +1211,16 @@ public sealed class NativeUiTests
             view.Arrange(new Rect(0, 0, width, 600));
             view.UpdateLayout();
         }
+        PumpMessages();
         Layout(1200);
+        // One line per disk until graphs are requested.
+        Assert.Empty(VisualDescendants(view).OfType<ActivityGraph>());
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text.StartsWith("Active time ") && text.Text.Contains("Read 3 MiB/s"));
+        ((ToggleButton)view.FindName("GraphsToggle")).IsChecked = true;
+        Assert.True(main.Activity.ShowGraphs);
+        PumpMessages();
+        Layout(1200);
+        Assert.Equal(Visibility.Collapsed, ((ItemsControl)view.FindName("DiskSummaries")).Visibility);
         Assert.False(view.IsCompact);
         var graphs = VisualDescendants(view).OfType<ActivityGraph>().ToArray();
         Assert.Equal(5, graphs.Length);
