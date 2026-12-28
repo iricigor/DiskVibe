@@ -20,7 +20,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     private readonly Func<IEnumerable<VolumeInfo>> _drives;
     private CancellationTokenSource? _loop;
     private ScanActivityRecorder? _recorder;
-    private bool _isRunning, _recorderObserved;
+    private bool _isRunning, _recorderObserved, _showGraphs;
     private string _status = "", _diskError = "", _processText = "", _scanContext = "";
     private ScanActivityReport? _lastReport;
 
@@ -47,6 +47,8 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         get => _isRunning;
         private set { if (Set(ref _isRunning, value)) Notify(nameof(ToggleText)); }
     }
+    /// <summary>Whether the panel shows graphs and every counter instead of one line per disk. Applies to every place the panel appears.</summary>
+    public bool ShowGraphs { get => _showGraphs; set => Set(ref _showGraphs, value); }
     public string ToggleText => IsRunning ? "Stop monitoring" : "Monitor performance";
     public string Status { get => _status; private set => Set(ref _status, value); }
     /// <summary>Why whole-disk counters are unavailable; empty while they are read.</summary>
@@ -255,6 +257,11 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
     public string Write => ActivityFormat.Rate(Disk.WriteBytesPerSecond);
     public string Transfers => ActivityFormat.PerSecond(Disk.TransfersPerSecond);
     public string Response => ActivityFormat.Milliseconds(Disk.ResponseMilliseconds);
+    /// <summary>
+    /// The one line shown per disk until graphs are requested. Whatever explains what the activity means for the user belongs
+    /// here, ahead of the measurements.
+    /// </summary>
+    public string Overview => $"Active time {Active}  •  Read {Read}  •  Write {Write}";
     /// <summary>All metrics on one line, for narrow layouts.</summary>
     public string Summary => $"Read {Read}  •  Write {Write}  •  I/O {Transfers}  •  Response {Response}";
     /// <summary>Active time per sample, oldest first; null where Windows reported no value.</summary>

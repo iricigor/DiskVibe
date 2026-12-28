@@ -69,25 +69,28 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 
 ## Using the app
 
-1. DiskVibe opens on **This PC • Storage & Drives**: ready drives appear as cards grouped by file
-   system (NTFS first, then ReFS, then others), with total free space across drives at the top. Each card
-   shows the drive's free space, a used-space bar labelled with the free percentage, file system and drive type.
+1. DiskVibe opens on **This PC • Storage & Drives** and asks you to choose a drive. Ready drives appear as cards in
+   drive-letter order, so they stay in place when their free space changes. Each card says in plain words
+   whether the drive has **Enough free space** or **Low free space** (less than 15% free), with a used-space bar
+   labelled with the free percentage and the free and total size. **Details** on a card shows its file system,
+   storage type and scan method, and **Properties**, which opens the drive's Windows properties.
    Icons reflect the storage detected without administrator rights: NVMe SSD, SSD, hard disk, USB drive,
    SD card, virtual disk (a mounted VHD/VHDX, or a Hyper-V, VMware, VirtualBox or QEMU guest disk), network drive
    or optical drive. A plain drive icon means the storage type could not be detected, rather than a guessed hard
    disk or SSD; hover an icon to see the detected type. The Windows drive carries a Windows badge, and Dev Drives
-   (detectable only when running as administrator) a `</>` badge, on top of the storage icon. Drives with less
-   than 15% free turn amber with a warning badge. **Properties** opens the drive's Windows properties.
-   **Monitor performance**, next to **Refresh**, shows live activity for each physical disk before and during
-   scans (see [Disk activity monitor](#disk-activity-monitor)).
+   (detectable only when running as administrator) a `</>` badge, on top of the storage icon. Drives with
+   low free space turn amber with a warning badge.
+   **Monitor performance**, next to **Refresh**, shows a one-line live summary for each physical disk, with graphs
+   on request (see [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
    **Restart as administrator**. It explains the trade-off and asks before restarting through Windows'
    administrator prompt in a dialog matching the app's light/dark theme. **Keep Standard mode** is the default;
    a restart discards current in-memory results (saved scan history is kept).
-4. Choose scan options in the bar below the cards. **Fast NTFS MFT scan** is used for whole local NTFS drives
-   when running as administrator (NTFS cards then show **Fast scan**); other drives use Standard mode.
+4. The bar below the cards holds the automatic Copilot summary choice and **Scan options**. There,
+   **Fast NTFS MFT scan** is used for whole local NTFS drives when running as administrator; other drives use
+   Standard mode. A card's **Details** shows which method its drive uses.
 5. **Click a drive** (or press Enter on a focused card) to scan it right away. If that drive already has
    results, they open instead; use **Scan again** on the results page to rescan. Arrow keys only move the
    selection. Starting a scan cancels a still-running Copilot summary of the previous scan.
@@ -98,26 +101,34 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    what the speed counts.
    **Cancel scan** discards partial results without changing any files. Use the **This PC** breadcrumb to
    return to the drives.
+   Results open as one workspace: the Copilot answer on the left, and the evidence for it (space map, details of
+   the selected folder and folder table) on the right. Drag the divider to resize them; both stay visible.
 6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
    (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
    frame's header to open that folder. Double-click a row in the compact folder table to drill down. The table
    supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
    current folder, independently of the table's name filter.
+   Between the map and the table, a card describes the selected folder, or the open folder when no row is selected:
+   its path, total size, share of the folder that contains it, and a warning when parts of it could not be read.
+   The table shows two columns, **Folder** and **Total size** (including subfolders). **Details** adds **Direct**
+   size and **Files** columns, direct-file and file counts on the card, and the scan's accounting: method, folders,
+   files, skipped reparse records, excluded hard-link aliases and errors.
    Git repository roots carry a **git** badge in the table and space map when a remote is configured;
    **git · local** is pale when no remote is configured, and **git · unchecked** means verification failed.
-   A **Git storage** column appears when the folder table contains repositories; `*` marks shared storage.
+   With **Details** on, a **Git storage** column appears when the folder table contains repositories; `*` marks
+   shared storage.
    Hover badges or sizes for verification details. Candidates come from `.git` files or directories in
    the existing scan, with up to eight bounded, read-only Git checks afterward (10-second timeout per command).
    Git is optional and no remote is contacted. Metadata size is unknown if its directory is outside the scan;
    worktrees can share the same Git storage, which must not be added repeatedly.
    A configured remote is not a verified backup; local commits, branches, stashes and working files may be irreplaceable.
-7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
-   appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
-   total space.
+7. A warning appears above the results whenever a scan is incomplete, whether or not **Details** is on. Its
+   **Skipped areas** button lists access/I/O errors and reparse skip counts; the same list is always available
+   under **Details**. The volume bar beside the scan status shows volume-reported free and total space.
 8. After a successful scan, Copilot automatically answers the selected question about the scan
    (by default **Where did my space go?**, from the top 100 folders and their sizes).
-   Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
+   Profile names are masked and the drive root is excluded. Turn off **Auto-summary: ask Copilot after each scan**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
    turning the option off, or picking another question, while the summary is being prepared sends nothing.
    The answer opens with the main takeaway instead of repeating the scan figures already on the page. Then come two
@@ -175,8 +186,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    hashes, which would require reading file contents).
 10. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
     names the previous scan of the same drive. **Compare with previous**, or choose any saved scan of the drive in
-    **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column steps
-    aside meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
+    **Scan history…**, to add **Before** and **Change** columns to the folder table (the **Direct** column stays
+    hidden meanwhile). Changes are shown level by level, so nested totals are never added together: each row is one
     subfolder, folders the saved scan recorded but this scan did not find are listed last as *removed*, and the bar
     states the current folder's own change and the change of the files directly inside it. The bar identifies both
     scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
@@ -191,8 +202,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 **Monitor performance** is an optional on/off switch, initially off. Its choice is saved locally and monitoring
 starts automatically on the next launch when enabled. While it is on, DiskVibe reads the local Windows
 PhysicalDisk performance counters once per second (the source Performance Monitor uses; no administrator
-access needed) and shows one row per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`, with its
-storage type:
+access needed) and shows one line per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`, with its
+active time, read and write speed. **Graphs** opens the full view, with each disk's storage type and:
 
 - **Active time** (%): the share of the last second in which the disk had at least one request in progress
   (100 − `% Idle Time`). 100% means continuously busy, not that the disk reached its maximum speed.
@@ -205,19 +216,20 @@ devices. A virtual disk (VHD/VHDX) is a file stored on another disk, so its acti
 Network and optical drives have no row. A value Windows does not report is shown as `n/a`, and unavailable or
 denied counters are explained with their PDH status code instead of being shown as zero activity.
 
-The **DiskVibe** line is this app's own I/O across all drives, from Windows process I/O counters: read, write, and
+The **DiskVibe** line under the graphs is this app's own I/O across all drives, from Windows process I/O counters: read, write, and
 other (directory listings and device requests). It includes reads served from the file cache and excludes writes
 Windows makes later on DiskVibe's behalf, such as folder timestamp updates, so it is not a share of any disk's activity.
 Windows reports per-app activity per disk only to administrator tracing tools such as Resource Monitor, which
 DiskVibe does not use.
 
-Monitoring stays available during a scan: the results page has its own **Monitor performance** button, and the live
-panel takes the place of the still-empty space map. During a scan only the physical disk holding that drive is shown;
-unidentified, network and optical drives show an explanation instead of unrelated disks. Samples taken during a scan are shaded.
+Monitoring stays available during a scan: the results page has its own **Monitor performance** switch under
+**Details**, and the live panel takes the place of the still-empty space map. During a scan only the physical disk
+holding that drive is shown; unidentified, network and optical drives show an explanation instead of unrelated disks. Samples taken during a scan are shaded.
 When the scan completes, is cancelled or fails, DiskVibe keeps an **activity report** for it in memory
 (it is not saved to scan history): drive,
 scan method, outcome, duration, the average and peak of each metric for every disk, and DiskVibe's I/O during the
-scan. **View report** and **Copy report** show it as plain text, for example to compare scan methods. Monitoring
+scan. Open it as plain text you can copy, for example to compare scan methods, with **Activity report** under
+**Details** on the results page or **View report** in the activity panel. Monitoring
 adds one small counter query per second on a background thread and keeps one minute of history per disk. Nothing
 is uploaded and no AI is involved.
 
@@ -240,7 +252,7 @@ is uploaded and no AI is involved.
   attribute lists, unmappable extensions, invalid geometry and inaccessible volumes fail closed.
 - Raw reads avoid per-directory and per-file metadata system calls, but completion time
   still depends on MFT size, fragmentation and storage speed; no fixed time is promised.
-- Recursive size includes descendants. Direct size includes only files immediately inside a folder.
+- Total size (recursive) includes descendants. Direct size includes only files immediately inside a folder.
   The map partitions immediate children plus direct-file bytes, so nested folders are not added twice.
   At most 119 individual folder tiles are drawn; remaining folders are aggregated into an
   **Other folders** tile and remain individually accessible in the table.
@@ -466,7 +478,7 @@ empty folders, cancellation, bounded top-100 summaries, profile redaction, direc
 overlaps, analysis-type payloads (distribution partitions, cleanup-location matching outside protected areas,
 selected-folder bounds, unavailable types), automatic summaries following the selected type,
 native consent confirmation/cancellation, automatic summary opt-out/cancellation,
-one-summary-at-a-time gating, inert and depth-safe Markdown rendering, drive grouping and low-space
+one-summary-at-a-time gating, inert and depth-safe Markdown rendering, stable drive order and low-space
 flags, drive-type icons and badges, storage classification (including hypervisor virtual disks), two-level map
 click targets, live theme switching, permission rejection and Copilot CLI discovery order.
 History tests cover saved scans surviving a new store instance without file names, largest-folder pruning and
@@ -477,7 +489,7 @@ history-window flows.
 Disk activity tests read the live PhysicalDisk counters (or require an explained PDH failure instead of zeros),
 check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
 average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,
-bound the monitor's history, and cover the start-page toggle, error notice, graph drawing and narrow layout.
+bound the monitor's history, and cover the start-page toggle, error notice, summary lines, graphs on request and narrow layout.
 They do not send scan data to an AI service or require a Copilot account.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with

@@ -15,6 +15,8 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
     // Floor so a drive flagged as low never displays the threshold value itself.
     public string FreePercentText => $"{Math.Floor(FreePercent):0}% free";
     public string DisplayName => $"{(string.IsNullOrWhiteSpace(Label) ? "Local disk" : Label)} ({Root.TrimEnd('\\')})";
+    /// <summary>The drive's free space in plain words. It says nothing about the condition of the disk itself.</summary>
+    public string StateText => TotalBytes <= 0 ? "Size unknown" : IsLowSpace ? "Low free space" : "Enough free space";
     public string CapacityText => $"{ByteSize.Format(FreeBytes)} free of {ByteSize.Format(TotalBytes)}";
     public bool SupportsMft => NtfsMftScanner.IsSupportedScope(this, Root);
     public string MediaLabel => Media switch
@@ -50,17 +52,6 @@ public sealed record VolumeInfo(string Root, string Label, string FileSystem, lo
     public string IconDescription => (Media == DriveMedia.Unknown ? $"{Kind}, storage type not detected" : MediaLabel)
         + (IsSystem ? ", Windows drive" : "") + (IsDevDrive ? ", Dev Drive" : "");
     public string Details => $"File system: {FileSystem}  •  {MediaLabel}" + (IsDevDrive ? "  •  Dev Drive" : "") + (IsSystem ? "  •  Windows" : "");
-    public string FileSystemDescription => FileSystem.ToUpperInvariant() switch
-    {
-        "NTFS" => "Windows Standard",
-        "REFS" => "Resilient File System",
-        "EXFAT" => "Extended FAT",
-        "FAT32" or "FAT" => "File Allocation Table",
-        "CDFS" or "UDF" => "Optical Media",
-        _ => "Other File System"
-    };
-    /// <summary>Group order on This PC: NTFS (where Windows lives) first, then ReFS, then everything else.</summary>
-    public int FileSystemOrder => FileSystem.ToUpperInvariant() switch { "NTFS" => 0, "REFS" => 1, _ => 2 };
 }
 
 public sealed class FolderEntry(string path, FolderEntry? parent)

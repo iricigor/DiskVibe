@@ -21,7 +21,7 @@ public partial class DiskActivityPanel : UserControl
         A value Windows does not report is shown as n/a, never as zero. Graphs show the last minute of active time, read and write throughput, I/O operations, and response time. Active time uses a fixed 0-100% scale; the other graphs scale independently to their labelled maximum. Missing samples leave gaps. Samples taken during a scan are shaded on the graphs. When the scan ends, DiskVibe keeps a local report with the scan method, duration, and the average and peak values of each disk. Copy it to compare scan methods or share it yourself.
         """;
 
-    /// <summary>Below this width the metric columns do not fit, so each disk uses a two-line layout.</summary>
+    /// <summary>Below this width the metric columns do not fit, so each disk uses a two-line layout above its graphs.</summary>
     internal const double CompactWidth = 940;
 
     public DiskActivityPanel()

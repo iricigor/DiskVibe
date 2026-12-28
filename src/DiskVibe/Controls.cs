@@ -6,7 +6,7 @@ using System.Windows.Media;
 
 namespace DiskVibe;
 
-/// <summary>Lays out equally sized cards in as many columns as fit, so every group aligns to the same grid.</summary>
+/// <summary>Lays out equally sized cards in as many columns as fit.</summary>
 public sealed class CardPanel : Panel
 {
     public static readonly DependencyProperty MinItemWidthProperty = DependencyProperty.Register(nameof(MinItemWidth), typeof(double),
@@ -18,7 +18,7 @@ public sealed class CardPanel : Panel
 
     public double MinItemWidth { get => (double)GetValue(MinItemWidthProperty); set => SetValue(MinItemWidthProperty, value); }
     public double Spacing { get => (double)GetValue(SpacingProperty); set => SetValue(SpacingProperty, value); }
-    /// <summary>Caps the column count so a row is not left with empty slots when groups are small.</summary>
+    /// <summary>Caps the column count so a few cards share the width instead of leaving empty slots.</summary>
     public int MaxColumns { get => (int)GetValue(MaxColumnsProperty); set => SetValue(MaxColumnsProperty, value); }
 
     private (int Columns, double ItemWidth) ColumnsFor(double width)
