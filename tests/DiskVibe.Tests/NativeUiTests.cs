@@ -239,6 +239,7 @@ public sealed class NativeUiTests
                         Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "\u2726  AI response");
                         Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "Continue with a follow-up");
                         VerifyInsightsLayout(main);
+                        VerifyPressureOnResults(main);
 
                         // A follow-up resends exactly the snapshot already shared, plus the question and earlier answer.
                         string question = main.FollowUps[1];
@@ -1338,6 +1339,59 @@ public sealed class NativeUiTests
         }
     }
 
+    /// <summary>A slow disk stays visible on the results page, in the title bar: it takes no space from the results or the answer.</summary>
+    private static void VerifyPressureOnResults(MainWindow main)
+    {
+        var chip = (Button)main.FindName("PressureChip");
+        var content = (FrameworkElement)main.Content;
+        var pane = (Border)main.FindName("InsightsPane");
+        var title = Assert.Single(VisualDescendants((Grid)main.FindName("TitleBar")).OfType<TextBlock>(), text => text.Text == main.ResultsTitle);
+        double previousWidth = content.Width, previousHeight = content.Height;
+        var size = new Size(1100, 760);
+        void Layout()
+        {
+            PumpMessages();
+            content.Width = size.Width;
+            content.Height = size.Height;
+            content.Measure(size);
+            content.Arrange(new Rect(size));
+            content.UpdateLayout();
+        }
+        try
+        {
+            Assert.False(main.ShowDrives);
+            main.Activity.Start();
+            Layout();
+            Assert.Equal(Visibility.Collapsed, chip.Visibility);
+            double paneHeight = pane.ActualHeight;
+            for (int i = 0; i < 10; i++) main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk("0 C: D:", 100, 0, response: 210)));
+            Layout();
+            Assert.Equal(Visibility.Visible, chip.Visibility);
+            Assert.Equal("Disk 0 (C: D:) is busy and responding slowly", System.Windows.Automation.AutomationProperties.GetName(chip));
+            Assert.StartsWith("Other work may feel slower.", System.Windows.Automation.AutomationProperties.GetHelpText(chip));
+            Assert.Equal(paneHeight, pane.ActualHeight);
+            double chipLeft = chip.TranslatePoint(new Point(), content).X;
+            Assert.True(title.ActualWidth > 0 && title.TranslatePoint(new Point(title.ActualWidth, 0), content).X <= chipLeft, "The notice must not cover the drive's name.");
+            Assert.True(((Button)main.FindName("CloseButton")).TranslatePoint(new Point(46, 0), content).X <= size.Width + 1, "The caption buttons must stay in the window.");
+            // It leads to the measurements on the start page, where the full notice replaces it.
+            chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            PumpMessages();
+            Assert.True(main.ShowDrives);
+            Assert.Equal(Visibility.Collapsed, chip.Visibility);
+            Assert.True(main.CanViewResults);
+            main.OpenDrive(main.SelectedDrive!);
+            Assert.False(main.ShowDrives);
+        }
+        finally
+        {
+            main.Activity.Stop();
+            content.Width = previousWidth;
+            content.Height = previousHeight;
+            PumpMessages();
+        }
+        Assert.Equal(Visibility.Collapsed, chip.Visibility);
+    }
+
     private static void PumpMessages() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
     // SystemCommands posts WM_SYSCOMMAND; let the message loop process it.
@@ -1430,10 +1484,41 @@ public sealed class NativeUiTests
         Assert.InRange(drawing.Bounds.Width, graph.ActualWidth - 1, graph.ActualWidth + 1);
         Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text == "3 MiB/s");
 
+        // Continuously busy is not a problem by itself; a disk that also responds slowly is put into words above the details, in both views.
+        var pressureNotice = (Border)view.FindName("PressureNotice");
+        void ApplyResponse(double response)
+        {
+            for (int i = 0; i < 20; i++)
+                main.Activity.Apply(DiskActivityTests.Sample(DiskActivityTests.Disk($"0 {volume.Root[..2]}", 100, 3 * 1024 * 1024, response)));
+            PumpMessages();
+            Layout(1200);
+        }
+        ApplyResponse(13);
+        Assert.Equal(Visibility.Collapsed, pressureNotice.Visibility);
+        Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text == "Busy, but no lasting slowdown" && text.FontWeight == FontWeights.Normal);
+        ApplyResponse(210);
+        foreach (bool showGraphs in new[] { true, false })
+        {
+            main.Activity.ShowGraphs = showGraphs;
+            PumpMessages();
+            Layout(1200);
+            Assert.True(pressureNotice.ActualHeight > 0);
+            var notice = VisualDescendants(pressureNotice).OfType<TextBlock>().Select(text => text.Text).ToArray();
+            Assert.Contains($"{volume.Root[..2]} is continuously busy and responding slowly.", notice);
+            Assert.Contains(notice, text => text.StartsWith("Other work may feel slower.") && text.Contains("Resource Monitor"));
+            Assert.Contains(VisualDescendants(view).OfType<TextBlock>(), text => text.Text == "Busy and responding slowly" && text.FontWeight == FontWeights.SemiBold);
+        }
+        main.Activity.ShowGraphs = true;
+        // The start page shows the panel itself, so the title bar does not repeat it.
+        Assert.Equal(Visibility.Collapsed, ((Button)main.FindName("PressureChip")).Visibility);
+
         // Unreadable counters are explained instead of being shown as an idle disk.
         const string error = "Windows denied access to its disk performance counters. (PDH status 0xC0000BDB)";
         main.Activity.Apply(new ActivitySample(DateTimeOffset.Now, []) { DiskError = error });
         Assert.Equal(error, ((TextBlock)view.FindName("DiskErrorText")).Text);
+        for (int i = 0; i < 2; i++) main.Activity.Apply(new ActivitySample(DateTimeOffset.Now, []) { DiskError = error });
+        PumpMessages();
+        Assert.Equal(Visibility.Collapsed, pressureNotice.Visibility);
         Assert.DoesNotContain(VisualDescendants(view).OfType<TextBlock>(), text => text.Text is "0%" or "0 B/s");
 
         // Narrow hosts, such as the results page's map area, switch to two-line rows instead of clipping columns.

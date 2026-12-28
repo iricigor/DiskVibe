@@ -7,6 +7,8 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -325,6 +327,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             ShowScanDetail();
         };
         DataContext = this;
+        Activity.PressureChanged += Announce;
         try
         {
             if (PerformanceSettings.Load(_performanceSettingsPath).MonitorPerformance)
@@ -351,6 +354,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             Activity.Dispose();
         };
     }
+
+    /// <summary>Tells screen readers about a disk that became slow or recovered, wherever the focus is.</summary>
+    private void Announce(string text) => (UIElementAutomationPeer.FromElement(this) ?? UIElementAutomationPeer.CreatePeerForElement(this))?
+        .RaiseNotificationEvent(AutomationNotificationKind.Other, AutomationNotificationProcessing.All, text, "DiskPressure");
 
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new(name));
     private void NotifyState()

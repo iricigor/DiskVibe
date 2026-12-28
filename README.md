@@ -80,8 +80,8 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    disk or SSD; hover an icon to see the detected type. The Windows drive carries a Windows badge, and Dev Drives
    (detectable only when running as administrator) a `</>` badge, on top of the storage icon. Drives with
    low free space turn amber with a warning badge.
-   **Monitor performance**, next to **Refresh**, shows a one-line live summary for each physical disk, with graphs
-   on request (see [Disk activity monitor](#disk-activity-monitor)).
+   **Monitor performance**, next to **Refresh**, says for each physical disk whether it keeps up, with a notice when
+   one is busy and responding slowly, and graphs on request (see [Disk activity monitor](#disk-activity-monitor)).
 2. The header is the window's title bar: drag it to move the window, and use the top-right sun/moon switch
    for light/dark mode next to the minimize, maximize (with Windows 11 Snap Layouts) and close buttons.
 3. When DiskVibe is not elevated and an NTFS drive could be scanned faster, a bar offers
@@ -212,8 +212,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 **Monitor performance** is an optional on/off switch, initially off. Its choice is saved locally and monitoring
 starts automatically on the next launch when enabled. While it is on, DiskVibe reads the local Windows
 PhysicalDisk performance counters once per second (the source Performance Monitor uses; no administrator
-access needed) and shows one line per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`, with its
-active time, read and write speed. **Graphs** opens the full view, with each disk's storage type and:
+access needed) and shows one line per physical disk, labelled as in Task Manager, such as `Disk 0 (C: D:)`: first its
+state in words (see [When a disk is struggling](#when-a-disk-is-struggling)), then its active time, read and write
+speed. **Graphs** opens the full view, with each disk's storage type and:
 
 - **Active time** (%): the share of the last second in which the disk had at least one request in progress
   (100 − `% Idle Time`). 100% means continuously busy, not that the disk reached its maximum speed.
@@ -242,6 +243,41 @@ scan. Open it as plain text you can copy, for example to compare scan methods, w
 **Details** on the results page or **View report** in the activity panel. Monitoring
 adds one small counter query per second on a background thread and keeps one minute of history per disk. Nothing
 is uploaded and no AI is involved.
+
+#### When a disk is struggling
+
+While monitoring is on, a highlighted notice above the disk lines says when a disk is struggling and what that means:
+**D: is continuously busy and responding slowly.** Other work may feel slower. On the results page, except during a scan, a button in the
+title bar says the same in short form and opens the start page with the notice. Each disk's line shows its state:
+
+| State | Meaning |
+|---|---|
+| **Measuring...** | Fewer than 8 usable seconds so far. |
+| **No lasting slowdown** | Neither of the next two applies. |
+| **Busy, but no lasting slowdown** | At least 90% active for most of the last 10 seconds, but not slow for long enough to matter, such as an SSD copying a large file. No notice. |
+| **Busy and responding slowly** | At least 90% active *and* slow to respond for at least 8 of the last 10 seconds. Shows the notice. |
+| **Unavailable: too few values from Windows** | More than 2 of the last 10 seconds lack a needed value. |
+| **DiskVibe's scan can keep this disk busy** | Not judged while DiskVibe scans. |
+
+- **100% active time alone is never a problem.** Slow means an average response time of at least **50 ms for an SSD**
+  (SATA or NVMe) and **100 ms for every other disk**, including one whose type is unknown. A hard disk that is 100%
+  busy with a 200 ms response is slow; an SSD that is 99% busy with a 13 ms response is not.
+- **The notice does not flicker.** It appears after 8 slow seconds at the earliest and goes away only when 12 of the last
+  15 seconds are clearly better: below 75% active, or below half the response limit (25 ms or 50 ms).
+- **Missing values prove nothing.** A second without active time or response time counts neither as healthy nor as slow.
+  A disk that is busy but completes no request has no response time to report. Such a second counts as slow only
+  next to seconds that were measured as slow.
+- **DiskVibe's own scan is not reported as a problem.** The scanned disk is not judged during a scan or for 5 seconds
+  after it, and is then measured from scratch. Virtual disks and disks of unknown type are not judged during a scan
+  either, because Windows does not report which disk stores a virtual one. If the scanned disk itself is virtual, of
+  unknown type or not identified, no disk is judged.
+- **Shared, virtual and unlettered disks are named as such**, for example *D: and E: share a disk that is continuously
+  busy* or *Disk 2 (no drive letter)*. For a virtual disk, the notice adds that its activity also appears on the disk that stores it.
+- Screen readers announce a disk becoming slow and the end of that state, once each, and never individual samples.
+
+The state describes how a disk responds now. It is not a check of the disk's health, and it is separate from **Low free
+space** on the drive cards, which has its own wording and icon. DiskVibe can't tell which app is using a disk; Resource
+Monitor in Windows can show that. The state stays on this PC and is never part of a message to Copilot.
 
 ### Scan methods and accounting
 
@@ -296,7 +332,7 @@ is uploaded and no AI is involved.
 
 Standard enumeration lists every folder. On a first scan, the file system has to read folder metadata that is not in
 the Windows cache yet, using many small, scattered reads, so the scanned disk can stay busy up to 100% of the time. That is
-expected, not a fault: Standard enumeration reads directory listings, not project file contents; subsequent Git checks read repository metadata only. Measured with the monitor on one PC
+expected, not a fault, and DiskVibe does not report it as a [struggling disk](#when-a-disk-is-struggling): Standard enumeration reads directory listings, not project file contents; subsequent Git checks read repository metadata only. Measured with the monitor on one PC
 (Standard enumeration; averages of one-second samples; the "repeat" rows rescanned immediately afterwards):
 
 | Drive | Folders / files | Duration | Active time, avg / peak | Read | Write | I/O per s | Response |
@@ -501,6 +537,8 @@ Disk activity tests read the live PhysicalDisk counters (or require an explained
 check that process counters attribute this process's own file I/O, parse disk and drive-letter identities,
 average and peak scan reports without turning unreported values into zero, explain shared and virtual disks,
 bound the monitor's history, and cover the start-page toggle, error notice, summary lines, graphs on request and narrow layout.
+They also check when a disk counts as busy and slow, sustained entry and recovery, missing values, DiskVibe's own scans,
+the wording for shared, virtual and unlettered disks, and that announcements happen only on a change.
 They do not send scan data to an AI service or require a Copilot account.
 
 An elevated, live-volume performance/compatibility run must be done on a Windows machine with
@@ -509,7 +547,7 @@ administrator access; synthetic fixtures cannot establish real-drive scan times 
 Projects:
 
 - `src\DiskVibe.Core`: scanner, analysis types, scan history and comparisons, immutable approved-message contract,
-  overlap/redaction logic, disk activity sampling and scan activity reports.
+  overlap/redaction logic, disk activity sampling, disk-pressure states and scan activity reports.
 - `src\DiskVibe`: WPF UI, consent dialog, scan history window, weighted interactive map, disk activity monitor,
   Copilot SDK adapter.
 - `tests\DiskVibe.Tests`: local regression tests, including native STA UI coverage.
