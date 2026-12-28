@@ -558,6 +558,24 @@ public sealed class HistoryTests : IDisposable
     }
 
     [Fact]
+    public void ComparisonCarriesCurrentCleanupAdviceButDoesNotGuessForMissingFolders()
+    {
+        var before = Tree(@"Q:\", [(@"Users\alice\Downloads", 100), (@"Users\alice\OneDrive", 200)]);
+        var after = Tree(@"Q:\", [(@"Users\alice\Downloads", 500)]);
+        var store = new ScanHistoryStore(HistoryFolder);
+        var comparison = ScanComparison.Create(after, store.Load(store.Save(before)!));
+        var payload = ComparisonPayloadBuilder.Build(comparison, true);
+        using var json = JsonDocument.Parse(payload.SnapshotJson);
+        var entries = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
+        var downloads = entries.Single(f => f.GetProperty("path").GetString()!.EndsWith(@"\Downloads"));
+        Assert.Equal("Downloads", downloads.GetProperty("cleanup").GetProperty("category").GetString());
+        Assert.Contains("backups", downloads.GetProperty("cleanup").GetProperty("checkFirst").GetString());
+        var removed = entries.Single(f => f.GetProperty("path").GetString()!.EndsWith(@"\OneDrive"));
+        Assert.Equal(JsonValueKind.Null, removed.GetProperty("cleanup").ValueKind);
+        Assert.DoesNotContain("alice", payload.Prompt);
+    }
+
+    [Fact]
     public void ComparisonPromptAsksForATakeawayThenStepsThenFollowUps()
     {
         string prompt = ComparisonPayloadBuilder.Instructions;
