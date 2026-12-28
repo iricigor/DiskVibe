@@ -126,7 +126,7 @@ public sealed class PayloadTests : IDisposable
         var followUp = AnalysisPayloadBuilder.FollowUp(payload, "Earlier answer.", "How do I clear Temp safely?");
         Assert.Equal(AnalysisKind.CleanupOpportunities, followUp.Kind);
         Assert.Equal(payload.SnapshotJson, followUp.SnapshotJson);
-        Assert.Contains("\"Cleanup opportunities\" analysis", followUp.Prompt);
+        Assert.Contains("\"What can I review to free space?\" analysis", followUp.Prompt);
 
         var crowded = AnalysisPayloadBuilder.Build(Synthetic(@"C:\", Enumerable.Range(1, 120).Select(i => ($@"C:\Apps\App{i:000}\Cache", 5L))),
             AnalysisKind.CleanupOpportunities, maskProfiles: false);
@@ -147,7 +147,7 @@ public sealed class PayloadTests : IDisposable
         var snapshot = Synthetic(@"C:\", files);
         var folder = snapshot.Folders.Single(f => f.Path == @"C:\Users\alice\Projects");
         var payload = AnalysisPayloadBuilder.Build(snapshot, AnalysisKind.SelectedFolder, maskProfiles: true, folder: folder);
-        Assert.Equal("Selected folder: C:\\Users\\<user-1>\\Projects", payload.Title);
+        Assert.Equal("Explain this folder: C:\\Users\\<user-1>\\Projects", payload.Title);
         Assert.DoesNotContain("alice", payload.Prompt);
         Assert.DoesNotContain("Music", payload.Prompt);
         using var json = JsonDocument.Parse(payload.SnapshotJson);
@@ -301,10 +301,11 @@ public sealed class PayloadTests : IDisposable
     [InlineData("**Follow-up questions:**")]
     public void FollowUpQuestionsAreSeparatedFromTheDisplayedAnswer(string heading)
     {
-        string answer = $"**Scan complete** · 50 GiB drive\n\n## Biggest space users\n\n- `C:\\Users` – 12 GiB\n\n{heading}\n\n"
+        string answer = $"**Most of the space is packages.**\n\n## Next steps\n\n1. **Packages** – `C:\\Data`, 12 GiB\n   - **Do:** clear them.\n   - **Check first:** nothing is building.\n\n{heading}\n\n"
             + "1. What is `node_modules`?\n2. **How can I clean temp files?**\n- \"Is Docker data safe to prune?\"\n- A fourth question is ignored";
         var (body, questions) = CopilotResponse.SplitFollowUps(answer);
-        Assert.EndsWith("- `C:\\Users` – 12 GiB", body);
+        Assert.StartsWith("**Most of the space is packages.**", body);
+        Assert.EndsWith("   - **Check first:** nothing is building.", body);
         Assert.Equal(["What is node_modules?", "How can I clean temp files?", "Is Docker data safe to prune?"], questions);
         var (unchanged, none) = CopilotResponse.SplitFollowUps("## Biggest space users\n\n- Follow-up items are not a heading");
         Assert.Equal("## Biggest space users\n\n- Follow-up items are not a heading", unchanged);

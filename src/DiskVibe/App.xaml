@@ -180,6 +180,38 @@
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
             <Setter Property="Padding" Value="10,8"/>
         </Style>
+        <!-- A menu opened from a button, for secondary commands that do not deserve permanent space. -->
+        <Style x:Key="DropDownMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="Padding" Value="12,7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Chrome" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="DropDownMenu" TargetType="ContextMenu">
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="ItemContainerStyle" Value="{StaticResource DropDownMenuItem}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource ButtonBorderBrush}" BorderThickness="1" Padding="4">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="ChipButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Padding" Value="9,3"/>
@@ -297,7 +329,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <!-- A single-choice row of chips, used to pick the analysis type. -->
+        <!-- Single-choice chips that wrap to the available width, used to pick what Copilot answers. -->
         <Style x:Key="ChoiceChips" TargetType="ListBox">
             <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
             <Setter Property="SelectionMode" Value="Single"/>
@@ -314,7 +346,7 @@
             <Setter Property="ItemTemplate">
                 <Setter.Value>
                     <DataTemplate>
-                        <TextBlock Text="{Binding ShortName}">
+                        <TextBlock Text="{Binding Name}">
                             <TextBlock.ToolTip>
                                 <StackPanel MaxWidth="360">
                                     <TextBlock Text="{Binding Examines}" TextWrapping="Wrap"/>
@@ -348,7 +380,6 @@
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter TargetName="Chip" Property="Background" Value="{DynamicResource SelectedBrush}"/>
                                             <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource SelectedBorderBrush}"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
                                         </Trigger>
                                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource FocusBrush}"/></Trigger>
                                     </ControlTemplate.Triggers>

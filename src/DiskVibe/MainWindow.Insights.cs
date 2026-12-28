@@ -44,12 +44,12 @@ public partial class MainWindow
             ShowInsight(insight);
             return;
         }
-        AnalysisText = "";
-        AnalysisStatus = SelectedAnalysisType.NeedsFolder && FocusFolder is null
-            ? "Open a folder below the scan root first."
+        (AnalysisText, AnalysisStatus) = SelectedAnalysisType.NeedsFolder && FocusFolder is null
+            ? ("Open a folder below the scan root in the space map or folder table first.", "No folder is open.")
             : AutoSummarize && _insightsEnabled
-                ? $"Waiting for {SelectedAnalysisType.Name.ToLowerInvariant()}..."
-                : "Use Review & summarize to preview and send this analysis.";
+                ? ("", "Copilot is preparing this answer...")
+                : ("Nothing has been sent for this question yet. Use **Review & summarize** to preview the message and get an answer.",
+                    "No summary sent yet.");
         Notify(nameof(CanAskQuestion));
         StartInsights();
     }
@@ -103,7 +103,7 @@ public partial class MainWindow
                     var (body, questions) = CopilotResponse.SplitFollowUps(
                         payload.RestoreProfiles(await _analyze(payload, new Progress<string>(), request.Token)));
                     request.Token.ThrowIfCancellationRequested();
-                    insight = new(payload, body, questions, $"{payload.RestoreProfiles(payload.Basis)} AI-generated; verify before cleaning.");
+                    insight = new(payload, body, questions, $"AI-generated; verify before cleaning. {payload.RestoreProfiles(payload.Basis)}");
                 }
                 catch (OperationCanceledException) when (cts.IsCancellationRequested) { throw; }
                 catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or IOException
@@ -111,8 +111,8 @@ public partial class MainWindow
                     or Microsoft.Copilot.RemoteRpcException or UnauthorizedAccessException
                     or System.Text.Json.JsonException or AggregateException)
                 {
-                    insight = new(payload, $"## {payload.Title} unavailable\n\n{ex.Message}\n\nUse **Review & summarize** to preview a fresh message and retry.",
-                        [], "Copilot unavailable. Local browsing is still ready.");
+                    insight = new(payload, $"## Answer unavailable\n\n{ex.Message}\n\nUse **Review & summarize** to preview a fresh message and retry.",
+                        [], CopilotUnavailable);
                 }
                 cts.Token.ThrowIfCancellationRequested();
                 if (!ReferenceEquals(_snapshot, snapshot)) return;

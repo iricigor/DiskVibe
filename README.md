@@ -115,17 +115,18 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 7. Open **Skipped areas** to inspect access/I/O errors and reparse skip counts. Incomplete-scan warnings
    appear on the results page. The volume bar beside the scan status shows volume-reported used, free and
    total space.
-8. After a successful scan, Copilot automatically summarizes the scan with the selected **analysis type**
-   (by default **Largest folders**: the top 100 folders and their sizes).
+8. After a successful scan, Copilot automatically answers the selected question about the scan
+   (by default **Where did my space go?**, from the top 100 folders and their sizes).
    Profile names are masked and the drive root is excluded. Turn off **Summarize with Copilot after scanning**
    before scanning to keep results local. Failed or cancelled scans never trigger a summary, and
-   turning the option off, or picking another analysis type, while the summary is being prepared sends nothing.
-   The answer is short. For Largest folders it has a first line with the scan result and a disk overview (size
-   and free space), the biggest space users and what is worth checking; every type ends with three suggested
-   follow-up questions shown as buttons.
+   turning the option off, or picking another question, while the summary is being prepared sends nothing.
+   The answer opens with the main takeaway instead of repeating the scan figures already on the page. Then come two
+   or three next steps in priority order, each with **Why it matters**, **Do** (one manual action) and **Check
+   first**. Doubts, such as an incomplete folder or contents guessed from a name, are stated in the step they
+   affect. Every answer ends with three suggested follow-up questions shown as buttons.
    Clicking one asks Copilot that question about the same folder summary; the answer is appended below.
    You can also type your own question in **Ask about disk usage or safe cleanup** and select **Ask AI**
-   (up to 2,000 characters). Before the first answer, the selected analysis type's scan data and your question
+   (up to 2,000 characters). Before the first answer, the selected choice's scan data and your question
    are previewed for approval; later questions reuse only the already-shared snapshot, including comparisons.
    Known profile paths in questions use the same masking aliases as the scan; other text you enter is not anonymized.
    A replacement system prompt restricts all AI requests to disk analysis and safe manual cleanup,
@@ -140,33 +141,33 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    **Review & summarize** lets you preview, change privacy options, then confirm or cancel a manual request.
    Only one summary or question runs at a time. Answers use compact native formatting in a resizable pane.
    After the first answer, automatic sharing obtains the other whole-scan insights sequentially in the
-   background. These answers are cached for the current scan and displayed only when you select their type.
+   background. These answers are cached for the current scan and displayed only when you select their question.
    Background requests do not replace the answer you are reading. Follow-ups use the displayed answer's
    own payload and conversation; a manual request or follow-up stops background work before sending.
    **Cancel**, turning automatic sharing off, starting another scan, or closing DiskVibe stops remaining
    requests. Each background request uses profile masking, excludes the drive root, and shares at most
    100 folders. Answers are not reused across scans.
-9. Pick the **Analysis type** at the top of the Copilot pane. Hover a choice for what it examines and its limits,
-   or use **About analysis types…** for the full list (including unavailable types). Each answer is labelled
-   with the type that produced it. **Auto-summary after scanning** keeps the automatic-sharing toggle compact;
-   hover it for the selected payload details or open **Sharing info** for privacy and accounting information.
-   These explanations stay out of the reading area so the answer receives most of the pane's height.
-   Clicking a type displays its own cached answer and follow-up questions, or waits for its background
+9. Pick what Copilot should answer at the top of the Copilot pane. Hover a choice for what it examines and its
+   limits. Each answer is labelled with the choice that produced it. **Auto-summary** turns automatic sharing on
+   or off; hover it for what the selected choice sends. The **⋯** menu holds the longer explanations: **What each
+   analysis does** (including unavailable analyses), **What is shared with Copilot** and **Copilot setup &
+   sign-in help**. They stay out of the reading area so the answer receives most of the pane's height.
+   Clicking a choice displays its own cached answer and follow-up questions, or waits for its background
    request. With automatic sharing off, a missing answer requires **Review & summarize** confirmation.
-   **Selected folder** is generated on demand for the folder open below the scan root, not for every folder;
+   **Explain this folder** is generated on demand for the folder open below the scan root, not for every folder;
    navigating to another folder never displays the previous folder's answer.
-   Every type is read-only advice; DiskVibe never deletes or changes files.
+   Every answer is read-only advice; DiskVibe never deletes or changes files.
    Listed repositories also include prepared Git remote status, metadata paths and measured storage sizes in
    the approved AI payload, with profile masking applied. Remote names, URLs and verification errors are not shared.
-   Cleanup opportunities include repository storage reviews, not a claim that Git history is disposable.
+   **What can I review to free space?** includes repository storage reviews, not a claim that Git history is disposable.
    Prompts prohibit deleting `.git` or pruning history and distinguish shared storage and unknown sizes.
 
-   | Type | Examines | Limits |
+   | Choice | Examines | Limits |
    | --- | --- | --- |
-   | **Largest folders** (default) | The 100 largest folders by recursive size: the biggest space users and what is worth checking. | Nested folders overlap and are never added together; individual files are not listed. |
-   | **Space distribution** | How the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
-   | **Cleanup opportunities** | The largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step. | Cleanup locations are matched by name and location; Git status is checked locally, not against the remote. Contents, ages and backups are not verified, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations (such as Windows Update downloads) are matched. |
-   | **Selected folder** | The folder open in the space map: how its subfolders and direct files divide it, and its largest nested folders. | Needs a folder below the scan root; selecting it generates an answer when automatic sharing is enabled, otherwise use **Review & summarize**. After scanning at the root, automatic summaries start with Largest folders. |
+   | **Where did my space go?** (default) | Largest folders: the 100 largest folders by recursive size, for the main takeaway and what to do next. | Nested folders overlap and are never added together; individual files are not listed. |
+   | **How is my space divided?** | Space distribution: how the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
+   | **What can I review to free space?** | Cleanup opportunities: the largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step. | Cleanup locations are matched by name and location; Git status is checked locally, not against the remote. Contents, ages and backups are not verified, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations (such as Windows Update downloads) are matched. |
+   | **Explain this folder** | Selected folder: how the subfolders and files of the folder open in the space map divide it, and its largest nested folders. | Needs a folder below the scan root; selecting it generates an answer when automatic sharing is enabled, otherwise use **Review & summarize**. After scanning at the root, automatic summaries start with **Where did my space go?** |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
@@ -180,7 +181,7 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
     states the current folder's own change and the change of the files directly inside it. The bar identifies both
     scans and shows a warning when they used different scan methods, the drive's label, file system or capacity
     changed, or either scan was incomplete. **Stop comparing** returns to the plain view. Comparing is local; while
-    comparing, **Explain changes with Copilot…** previews a bounded comparison message and sends it only after
+    comparing, **What changed? Ask Copilot…** previews a bounded comparison message and sends it only after
     you confirm.     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
     and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
     reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
@@ -350,7 +351,8 @@ the CLI it starts runs elevated too; `COPILOT_CLI_PATH` pins a specific executab
 DiskVibe uses the signed-in user's existing Copilot profile (`%USERPROFILE%\.copilot`);
 it does not collect credentials, require a Microsoft account, or introduce an app login flow.
 Installing and signing in to the Copilot CLI are the only setup steps involving another tool.
-Use **Copilot setup & sign-in help** for the official instructions.
+Use **Copilot setup & sign-in help** in the Copilot pane's **⋯** menu for the official instructions; it also
+appears below the answer when a Copilot request fails.
 
 No Copilot client is started during app launch, scanning, browsing, comparing, payload preview, or
 cancellation of the consent dialog. After a completed scan with automatic summaries enabled,
@@ -363,30 +365,30 @@ Already-sent data cannot be recalled, and interrupted advice is labeled incomple
 ### The sharing boundary
 
 The automatic option visibly discloses what is shared before scanning; the disclosure follows the selected
-analysis type. Uncheck it to prevent automatic uploads; use **Review & summarize** instead when you want an
+choice. Uncheck it to prevent automatic uploads; use **Review & summarize** instead when you want an
 exact preview first.
 Turning it off does not recall data already sent; use **Cancel** to stop an in-flight summary.
-Both routes send the selected type's analysis instructions and a bounded JSON snapshot. Every type includes:
+Both routes send the selected choice's analysis instructions and a bounded JSON snapshot. Every choice includes:
 
 - Drive identifier, filesystem, total/free size, percent free, scan status, scope, capture time, scan method,
   skip/error and excluded-hard-link counts, plus the active scanner's accounting rules.
 - Sizes are rounded, culture-invariant strings such as `11.3 GiB` (matching the app's tables), so
   answers never quote raw byte counts. Shares are rounded percentages.
 
-Each type then adds its own selection of folders, never more than 100:
+Each choice then adds its own selection of folders, never more than 100:
 
-- **Largest folders:** up to 100 folders sorted by recursive size descending, with direct size, recursive file
+- **Where did my space go?** Up to 100 folders sorted by recursive size descending, with direct size, recursive file
   count, incomplete flags and the nearest included ancestor (`includedIn`) to make overlaps explicit, plus a
   warning that nested recursive totals overlap and must never be added together. The root is excluded by
   default; including it consumes one of the 100 slots.
-- **Space distribution:** up to 40 top-level folders with their share of the measured total and, for the six
+- **How is my space divided?** Up to 40 top-level folders with their share of the measured total and, for the six
   largest, up to 10 subfolders each with their share of the parent. Grouped remainders (count, size, share)
   and files stored directly in a folder (size, share, count) make each level add up to its parent.
   Whole-volume scans also include the volume's used space.
-- **Cleanup opportunities:** up to 100 non-overlapping folders that DiskVibe matched locally, by name and
+- **What can I review to free space?** Up to 100 non-overlapping folders that DiskVibe matched locally, by name and
   location, to well-known cleanup locations or identified as Git repository storage reviews, each with its category, size, share and file count; a
   description and safe manual step for each listed category; and the number and total size of all matches.
-- **Selected folder:** the folder's path, size, share of the scan and file count; up to 40 subfolders with
+- **Explain this folder:** the folder's path, size, share of the scan and file count; up to 40 subfolders with
   their share of the folder and grouped remainders; files stored directly in it; and up to 60 deeper folders
   with `includedIn`.
 
@@ -398,10 +400,10 @@ not discovered by Copilot; shared storage must not be summed across repositories
 Git metadata is not persisted in scan history, so comparisons describe current Git status, not historical changes to it.
 
 A follow-up question resends exactly the JSON snapshot the conversation already shared (with the same
-masking and root choices), the name of its analysis type, the question, and up to 6,000 characters of the
+masking and root choices), the name of its analysis, the question, and up to 6,000 characters of the
 earlier answer.
 
-**Explain changes with Copilot** is available only while comparing and always opens the same review dialog.
+**What changed? Ask Copilot…** is available only while comparing and always opens the same review dialog.
 It sends comparison instructions and a bounded JSON comparison:
 
 - Drive identifier, filesystem, capacity and scope; for both scans their capture time, scan method, status,
@@ -434,9 +436,11 @@ memory and session telemetry are disabled. Because the CLI updates independently
 confirms that the model is offered no tools before anything is sent, and refuses to send otherwise.
 Every unexpected tool permission is explicitly rejected. Recommendations are inert,
 selectable, natively formatted text, with no executable actions or automatic links.
-Each type's prompt asks for a short answer ending with three follow-up questions: Largest folders requests a
-scan-status line, disjoint space consumers and likely cleanup categories with safe manual steps; the other types
-ask for where the space goes, cleanup candidates and what to verify before cleaning, or what a folder holds.
+Each choice's prompt asks for a short answer that opens with the takeaway, not the scan figures, states doubts
+where they affect the advice, and ends with three follow-up questions. **Where did my space go?**, **What can I
+review to free space?** and **Explain this folder** request prioritized steps with why each matters, the manual
+action and what to check first; **How is my space divided?** requests shares of the measured total. Comparisons keep
+their own format.
 AI advice can still be wrong and always requires human review.
 GitHub processes approved messages under the user's Copilot policies. The Copilot CLI may retain
 local runtime/session state in the existing Copilot profile; DiskVibe does not promise deletion

@@ -41,16 +41,18 @@ public sealed class NativeUiTests
                     app.InitializeComponent();
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     const string summary = """
-                        ## Main space consumers
+                        **Build artifacts take most of the space.** Start with the build cache of <user-1>.
 
-                        **Build artifacts** occupy the most space. Review `C:\Users\<user-1>\Cache`.
+                        ## Next steps
 
-                        - Check the owning application first.
-                        - Nested folder totals are already included in their parents.
-
-                        ## Verify before cleaning
-
-                        Confirm that files are no longer needed.
+                        1. **Build cache** – `C:\Users\<user-1>\Cache`, 128 B
+                           - **Why it matters:** the next build most likely creates it again.
+                           - **Do:** clear it in the build tool's own settings.
+                           - **Check first:** no build is running; the name alone does not prove what it holds.
+                        2. **Old installers** – `Downloads`, 64 B
+                           - **Why it matters:** installers are rarely needed twice.
+                           - **Do:** move the ones you recognize to the Recycle Bin.
+                           - **Check first:** you can download them again.
 
                         ## Follow-up questions
 
@@ -140,13 +142,13 @@ public sealed class NativeUiTests
                     Assert.True(confirmed.ShowDialog());
                     Assert.NotNull(confirmed.ApprovedPayload);
 
-                    // Other analysis types preview their own message; only Largest folders can include the scan root.
+                    // Other analysis types preview their own message; only the default analysis can include the scan root.
                     var users = snapshot.Folders.Single(f => f.Parent == snapshot.Root);
                     var focused = new ConsentWindow(snapshot, AnalysisKind.SelectedFolder, users);
                     focused.ContentRendered += (_, _) =>
                     {
                         Assert.Equal(Visibility.Collapsed, ((CheckBox)focused.FindName("IncludeRoot")).Visibility);
-                        Assert.Contains("Selected folder", ((TextBlock)focused.FindName("AnalysisLabel")).Text);
+                        Assert.Contains("Explain this folder", ((TextBlock)focused.FindName("AnalysisLabel")).Text);
                         var preview = ((TextBox)focused.FindName("Preview")).Text;
                         Assert.StartsWith(AnalysisPayloadBuilder.SelectedFolderInstructions, preview);
                         Assert.DoesNotContain("private-name", preview);
@@ -215,11 +217,16 @@ public sealed class NativeUiTests
                         Assert.Contains("incomplete", main.ScanNotice);
                         Assert.False(main.IsAnalyzing);
                         Assert.Contains("top 100", main.AnalysisStatus);
-                        Assert.Equal("Largest folders", main.AnalysisCaption);
+                        Assert.Equal("Where did my space go?", main.AnalysisCaption);
                         var view = (MarkdownView)main.FindName("SummaryView");
                         Assert.DoesNotContain("##", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
                         Assert.DoesNotContain("Follow-up questions", new TextRange(view.Document.ContentStart, view.Document.ContentEnd).Text);
                         Assert.Contains(view.Document.Blocks.OfType<Paragraph>(), p => p.FontSize == 15.5);
+                        // Each recommended step keeps its reason, action and check together, as one numbered item.
+                        var steps = Assert.Single(view.Document.Blocks.OfType<System.Windows.Documents.List>());
+                        Assert.Equal(TextMarkerStyle.Decimal, steps.MarkerStyle);
+                        Assert.Equal(2, steps.ListItems.Count);
+                        Assert.All(steps.ListItems, step => Assert.Equal(3, Assert.Single(step.Blocks.OfType<System.Windows.Documents.List>()).ListItems.Count));
                         VerifyThemeSwitch(main, completed, view);
                         Assert.Equal("#FF111822", ((Border)main.FindName("AiResponseCard")).Background.ToString());
                         Assert.Contains(VisualDescendants(main).OfType<TextBlock>(), text => text.Text == "\u2726  AI response");
@@ -305,24 +312,24 @@ public sealed class NativeUiTests
                         Assert.Equal(AnalysisKind.CleanupOpportunities, sent[3].Kind);
                         Assert.Equal(1, sent[3].FolderCount);
                         Assert.DoesNotContain("private-name", sent[3].Prompt);
-                        Assert.Equal("Cleanup opportunities", main.AnalysisCaption);
+                        Assert.Equal("What can I review to free space?", main.AnalysisCaption);
                         Assert.Contains("matched by name and location", main.AnalysisStatus);
 
-                        // Selected folder needs a folder below the scan root, so automatic summaries fall back to Largest folders.
+                        // "Explain this folder" needs a folder below the scan root, so automatic summaries fall back to the default analysis.
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SelectedFolder);
                         Assert.False(main.CanReview);
                         Assert.Contains("Open a folder", main.ReviewHint);
                         main.Navigate(Assert.Single(main.Rows).Folder);
                         Assert.True(main.CanReview);
                         Assert.Contains(main.FocusFolder!.Path, main.AnalysisTypeDescription);
-                        Assert.Contains("Selected folder sends the open folder", main.AutoSummaryDescription);
+                        Assert.Contains("\"Explain this folder\" sends the open folder", main.AutoSummaryDescription);
                         var fallback = completed with { CapturedAt = completed.CapturedAt.AddSeconds(5) };
                         main.PresentSnapshot(fallback, Children());
                         expectedSummaryKind = AnalysisKind.LargestFolders;
                         await main.SummarizeCompletedScanAsync(fallback, true);
                         await StopPrefetchAsync(main);
                         Assert.Equal(AnalysisKind.LargestFolders, sent[4].Kind);
-                        Assert.Equal("Largest folders", main.AnalysisCaption);
+                        Assert.Equal("Where did my space go?", main.AnalysisCaption);
                         main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
                     });
 
@@ -440,7 +447,7 @@ public sealed class NativeUiTests
             Assert.True(dialog.ShowDialog());
             await main.AskQuestionAsync(main.QuestionText, dialog.ApprovedPayload);
             Assert.Same(dialog.ApprovedPayload, Assert.Single(sent));
-            Assert.Equal("Largest folders", main.AnalysisCaption);
+            Assert.Equal("Where did my space go?", main.AnalysisCaption);
             Assert.StartsWith("**You asked:** Why is Cache so large?", main.AnalysisText);
             Assert.Empty(main.FollowUps);
             Assert.True(main.CanAskQuestion);
@@ -501,7 +508,7 @@ public sealed class NativeUiTests
                 }
                 if (payload.Kind == AnalysisKind.CleanupOpportunities && failCleanup)
                     throw new InvalidOperationException("Cleanup test failure");
-                string answer = $"## {payload.Title}\n\nAnswer for {payload.Subject ?? payload.Type!.Name}. Review C:\\Users\\<user-1>.\n\n## Follow-up questions\n\n- Explain {payload.Type!.ShortName}?";
+                string answer = $"## {payload.Title}\n\nAnswer for {payload.Subject ?? payload.Type!.Name}. Review C:\\Users\\<user-1>.\n\n## Follow-up questions\n\n- More about {payload.Type!.Name}";
                 progress.Report(answer);
                 return answer;
             }
@@ -533,17 +540,17 @@ public sealed class NativeUiTests
             Assert.All(sent, p => { Assert.True(p.Masked); Assert.DoesNotContain("private-name", p.Prompt); });
 
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
-            Assert.Contains("Answer for Space distribution", main.AnalysisText);
+            Assert.Contains("Answer for How is my space divided?", main.AnalysisText);
             Assert.Contains(sent[1].RestoreProfiles(@"C:\Users\<user-1>"), main.AnalysisText);
             Assert.DoesNotContain("<user-1>", main.AnalysisText);
-            Assert.Equal("Space distribution", main.AnalysisCaption);
+            Assert.Equal("How is my space divided?", main.AnalysisCaption);
             await main.AskFollowUpAsync(Assert.Single(main.FollowUps));
             Assert.Equal(sent[1].SnapshotJson, sent[^1].SnapshotJson);
-            Assert.Contains("Answer for Space distribution", sent[^1].Prompt);
+            Assert.Contains("Answer for How is my space divided?", sent[^1].Prompt);
             Assert.DoesNotContain("private-name", sent[^1].Prompt);
             string conversation = main.AnalysisText;
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
-            Assert.Contains("Answer for Cleanup opportunities", main.AnalysisText);
+            Assert.Contains("Answer for What can I review to free space?", main.AnalysisText);
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
             Assert.Equal(conversation, main.AnalysisText);
             Assert.Equal(4, sent.Count);
@@ -565,8 +572,7 @@ public sealed class NativeUiTests
             int count = sent.Count;
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
             Assert.Empty(main.FollowUps);
-            Assert.Empty(main.AnalysisText);
-            Assert.Contains("Review & summarize", main.AnalysisStatus);
+            Assert.Contains("Review & summarize", main.AnalysisText);
             Assert.Equal(count, sent.Count);
 
             // Cancelling background work keeps the completed answer and does not send the remaining type.
@@ -597,6 +603,10 @@ public sealed class NativeUiTests
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.CleanupOpportunities);
             Assert.Contains("Cleanup test failure", main.AnalysisText);
             Assert.Empty(main.FollowUps);
+            // Setup help left the pane's surface, but it returns next to the answer that needs it.
+            Assert.True(main.ShowCopilotSetup);
+            main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
+            Assert.False(main.ShowCopilotSetup);
 
             failCleanup = false;
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.LargestFolders);
@@ -613,7 +623,7 @@ public sealed class NativeUiTests
             await main.AskFollowUpAsync(question);
             var followUp = sent.Last(p => p.Prompt.Contains("EARLIER ANSWER"));
             Assert.Equal(AnalysisKind.LargestFolders, followUp.Kind);
-            Assert.Contains("Answer for Largest folders", followUp.Prompt);
+            Assert.Contains("Answer for Where did my space go?", followUp.Prompt);
             conversation = main.AnalysisText;
             await main.InsightsTask;
             Assert.Equal(conversation, main.AnalysisText);
@@ -650,9 +660,8 @@ public sealed class NativeUiTests
             // A replacement scan has no answers from the previous scan, including its cancelled request.
             main.PresentSnapshot(next with { CapturedAt = next.CapturedAt.AddMinutes(1) }, Children());
             main.SelectedAnalysisType = AnalysisType.Get(AnalysisKind.SpaceDistribution);
-            Assert.Empty(main.AnalysisText);
+            Assert.Contains("Review & summarize", main.AnalysisText);
             Assert.Empty(main.FollowUps);
-            Assert.Contains("Review & summarize", main.AnalysisStatus);
         }
         finally
         {
@@ -748,7 +757,7 @@ public sealed class NativeUiTests
         Assert.Contains("largest folder changes since", main.AnalysisStatus);
         // A comparison is not one of the selectable analysis types, so its answer and follow-ups never claim to be one.
         Assert.Null(approved.Kind);
-        Assert.StartsWith("Changes since", main.AnalysisCaption);
+        Assert.StartsWith("What changed since", main.AnalysisCaption);
         using (var json = JsonDocument.Parse(approved.SnapshotJson))
         {
             var folders = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
@@ -761,7 +770,7 @@ public sealed class NativeUiTests
         Assert.Contains(main.QuestionText, sent[^1].Prompt);
         Assert.Contains("same comparison", main.AnalysisStatus);
         Assert.DoesNotContain("snapshot comes from", sent[^1].Prompt);
-        Assert.StartsWith("Changes since", main.AnalysisCaption);
+        Assert.StartsWith("What changed since", main.AnalysisCaption);
 
         // The history window offers the previous scan of this drive, never the open results themselves.
         string otherRoot = volume.Root.Equals(@"Q:\", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
@@ -942,8 +951,15 @@ public sealed class NativeUiTests
     private static void VerifyInsightsLayout(MainWindow main)
     {
         PumpMessages();
-        var help = (Button)main.FindName("AnalysisTypeHelp");
-        Assert.Equal(main.AnalysisTypeDescription, help.ToolTip);
+        // Help that used to fill the pane stays reachable from one menu button and from the choices themselves.
+        Assert.Equal(main.AnalysisTypeDescription, System.Windows.Automation.AutomationProperties.GetHelpText((ListBox)main.FindName("AnalysisTypePicker")));
+        var more = (Button)main.FindName("InsightsMenuButton");
+        more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.True(more.ContextMenu.IsOpen);
+        Assert.Equal(["What each analysis does", "What is shared with Copilot", "Copilot setup & sign-in help"],
+            more.ContextMenu.Items.Cast<MenuItem>().Select(item => (string)item.Header));
+        more.ContextMenu.IsOpen = false;
+        Assert.Equal(Visibility.Collapsed, ((Button)main.FindName("CopilotSetupButton")).Visibility);
         var automatic = (CheckBox)main.FindName("AutoSummaryToggle");
         Assert.Equal(main.AutoSummaryDescription, automatic.ToolTip);
         var pane = (Border)main.FindName("InsightsPane");

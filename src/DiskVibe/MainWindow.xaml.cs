@@ -56,15 +56,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private string _historyText = "", _comparisonDetail = "", _comparisonWarnings = "";
     private string? _historyError;
     private const string Introduction = """
-        ### Scan a drive to get a summary
+        ### Your answer appears here
 
-        Pick an **analysis type** above. **Largest folders** summarizes the **top 100 folders by size**: scan status, the biggest space users, what is worth checking, and three follow-up questions you can ask with one click. Other types show how space is distributed, review common cleanup locations, or look closely at one folder.
+        What stands out on this drive, what to review first, and what to check before you act.
 
-        Profile names in `\Users\` paths are masked. Other folder names and sizes are shared with GitHub Copilot.
-        Listed Git repositories include prepared remote status, metadata paths and measured sizes, never remote URLs.
-
-        Turn off automatic summaries to keep a scan local. **Review & summarize** lets you preview the exact message and change privacy options before sending.
+        With **Auto-summary** on, a finished scan shares folder paths, sizes and Git status with GitHub Copilot, with profile names masked. Turn it off to keep scans local, or use **Review & summarize** to preview the exact message first.
         """;
+    private const string CopilotUnavailable = "Copilot unavailable. Local browsing is still ready.";
+    private const string CopilotStopped = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
     private string _analysisText = Introduction;
     private string? _pendingAnalysis;
 
@@ -153,7 +152,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 well-known cleanup locations and Git storage reviews, with sizes, to Copilot. Profile names masked.",
             _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
         }) + " Listed repositories include prepared Git status, metadata paths and sizes; remote URLs are not shared."
-            + " After the first answer, the other whole-scan insights are fetched in the background. Selected folder sends the open folder when chosen. Turn this off to stop remaining requests.";
+            + " After the first answer, the other whole-scan insights are fetched in the background. \"Explain this folder\" sends the open folder when chosen. Turn this off to stop remaining requests.";
     /// <summary>Analysis types that can run on the scanned data.</summary>
     public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
     public string UnavailableAnalysisTypes
@@ -182,9 +181,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string AnalysisTypeDescription => SelectedAnalysisType.NeedsFolder && FocusFolder is { } folder
         ? $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}\nFolder: {folder.Path}"
         : $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}";
-    /// <summary>The folder a Selected folder analysis examines: the one open in the space map, below the scan root.</summary>
+    /// <summary>The folder "Explain this folder" examines: the one open in the space map, below the scan root.</summary>
     internal FolderEntry? FocusFolder => _snapshot is not null && _currentFolder is { Parent: not null } folder ? folder : null;
-    /// <summary>Automatic summaries cannot choose a folder, so Selected folder falls back to Largest folders.</summary>
+    /// <summary>Automatic summaries cannot choose a folder, so "Explain this folder" falls back to the default analysis.</summary>
     private AnalysisType AutomaticAnalysisType => SelectedAnalysisType.NeedsFolder ? AnalysisType.Get(AnalysisKind.LargestFolders) : SelectedAnalysisType;
     public bool CanReview => CanAnalyze && (!SelectedAnalysisType.NeedsFolder || FocusFolder is not null);
     public string ReviewHint => HasSnapshot && SelectedAnalysisType.NeedsFolder && FocusFolder is null
@@ -233,7 +232,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
-    public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); } }
+    public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); Notify(nameof(ShowCopilotSetup)); } }
+    /// <summary>True when the shown answer failed because of Copilot, so its setup help appears with the error.</summary>
+    public bool ShowCopilotSetup => AnalysisStatus is CopilotUnavailable or CopilotStopped;
     /// <summary>The scan history and comparison bar on the results page.</summary>
     public bool ShowHistoryBar => HasSnapshot;
     public bool IsComparing => _comparison is not null;
@@ -993,7 +994,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 AnalysisText = prefix;
                 if (question is null || conversationPayload is null)
-                    AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"Changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                    AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
                 AnalysisStatus = question is not null ? "Asking Copilot..."
                     : comparison is null ? approved.Activity
                     : $"Explaining {approved.FolderCount} folder changes with Copilot...";
@@ -1009,9 +1010,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             timer.Stop();
             string text = prefix + body;
             string status = question is not null
-                ? $"Answered from the same {(comparison is not null || wasComparison ? "comparison" : "folder summary")}. AI-generated; verify before cleaning."
-                : comparison is null ? $"{approved.RestoreProfiles(approved.Basis)} AI-generated; verify before cleaning."
-                : $"Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}. AI-generated; verify before cleaning.";
+                ? $"AI-generated; verify before cleaning. Answered from the same {(comparison is not null || wasComparison ? "comparison" : "folder summary")}."
+                : comparison is null ? $"AI-generated; verify before cleaning. {approved.RestoreProfiles(approved.Basis)}"
+                : $"AI-generated; verify before cleaning. Based on the {approved.FolderCount} largest folder changes since {comparison.Baseline.CapturedAt.LocalDateTime:g}.";
             if (ReferenceEquals(_snapshot, snapshot) && approved.Kind is { } kind && (question is null || !wasComparison))
             {
                 var basis = question is null ? approved : conversationPayload ?? approved;
@@ -1046,7 +1047,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
         catch (OperationCanceledException)
         {
-            if (Display()) AnalysisStatus = "The Copilot runtime stopped before completing the request. Partial advice is incomplete; check sign-in and retry.";
+            if (Display()) AnalysisStatus = CopilotStopped;
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or TimeoutException
             or System.ComponentModel.Win32Exception or Microsoft.Copilot.RemoteRpcException
@@ -1054,9 +1055,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             if (Display())
             {
-                AnalysisStatus = "Copilot unavailable. Local browsing is still ready.";
+                AnalysisStatus = CopilotUnavailable;
                 AnalysisText = question is null
-                    ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "Explain changes with Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
+                    ? $"## {subject} unavailable\n\n{ex.Message}\n\nCheck your network, Copilot subscription, and external sign-in. Use **{(comparison is null ? "Review & summarize" : "What changed? Ask Copilot")}** to preview a fresh message and retry. Disk browsing is still available."
                     : $"{prefix}**Copilot could not answer.** {ex.Message}";
             }
         }
@@ -1080,24 +1081,31 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         AnalysisStatus = IsAnalyzing ? "Stopping Copilot..." : "Remaining insights cancelled. Completed answers are still available.";
     }
 
-    private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("Analysis types",
-        "Pick an analysis type to display its own answer and follow-up questions. With automatic sharing enabled, the first answer is followed by background requests for the other whole-scan types. Completed answers are kept for this scan and shown only when selected. " +
-        "Selected folder runs when you open a folder below the scan root and select that type. With automatic sharing off, use Review & summarize to preview and send a missing answer.\n\n" +
+    private void InsightsMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = InsightsMenuButton.ContextMenu;
+        menu.PlacementTarget = InsightsMenuButton;
+        menu.IsOpen = true;
+    }
+
+    private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("What each analysis does",
+        "Pick a question to see its own answer and follow-up questions. With Auto-summary on, the first answer is followed by background requests for the other whole-scan questions. Completed answers are kept for this scan and shown only when selected. " +
+        "\"Explain this folder\" runs when you open a folder below the scan root and select it. With Auto-summary off, use Review & summarize to preview and send a missing answer.\n\n" +
         string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
         "\n\nNot available, because they need data the scanner does not capture:\n" +
         string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
-        "\n\nEvery type shares at most 100 folders with sizes and file counts, never file contents or individual file names. Profile masking applies to every type, " +
+        "\n\nEvery analysis shares at most 100 folders with sizes and file counts, never file contents or individual file names. Profile masking applies to every analysis, " +
         "and Review & summarize always shows the exact message first. Advice is read-only: DiskVibe never deletes or changes files.");
 
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
-        "When Summarize automatically after scanning is enabled, completing a scan sends the selected analysis type first, then obtains the other whole-scan insights in the background. Selecting Selected folder also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
+        "When Auto-summary is on, completing a scan sends the selected analysis first, then obtains the other whole-scan insights in the background. Selecting \"Explain this folder\" also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
         "Git candidates are found from .git files and directories during scanning, then checked with up to eight local Git processes. No remote is contacted. Git is optional: failed checks show git · unchecked. Git storage is measured only when its metadata directory is in this scan; worktrees may share it. Remote configuration is not proof of backup and does not make .git safe to delete.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Recursive sizes include all scanned descendants. Direct sizes count only immediate files. The map uses non-overlapping immediate children plus direct files. Never add nested recursive sizes.\n\n" +
         "Logical lengths differ from allocated storage: compression, sparse files, filesystem metadata and skipped reparse paths affect accounting. Standard mode may count hard links repeatedly. Fast MFT counts each file ID once at its first reachable long path, excludes alternate streams and NTFS internal records, and can expose protected-folder names. Scans are not point-in-time filesystem snapshots.\n\n" +
         "Symbolic links, junctions and cloud/virtual reparse paths are not followed. They may contain data not represented here. No cloud placeholders are deliberately opened.\n\n" +
-        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. Explain changes with Copilot previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
+        $"DiskVibe keeps full scan results in memory. Completed scans are also saved on this PC for comparisons, unless you turn that off in Scan history: drive name, capacity and free space, scan time and method, totals and error counts, and the paths and sizes of up to {_history.MaxFolders:N0} of the largest folders. No file names or contents are saved, and history is never uploaded. Fast MFT scans can include protected folder names. \"What changed? Ask Copilot\" previews up to {ScanComparison.DefaultLargestChanges} folder changes and both scans' totals before anything is sent.\n\n" +
         "Copilot may retain local runtime state in your existing Copilot profile and processes approved data under your account's policies.");
 
     private void Permissions_Click(object sender, RoutedEventArgs e)

@@ -6,9 +6,16 @@ namespace DiskVibe.Core;
 /// <summary>Kinds of Copilot analysis. The last four need scan data the scanner does not capture, so they cannot run.</summary>
 public enum AnalysisKind { LargestFolders, SpaceDistribution, CleanupOpportunities, SelectedFolder, LargestFiles, FileTypes, OldFiles, DuplicateFiles }
 
-/// <summary>What an analysis type examines and its limits, or, for unavailable types, the scan data it would need.</summary>
-public sealed record AnalysisType(AnalysisKind Kind, string Name, string ShortName, string Examines, string Limits)
+/// <summary>
+/// An analysis type: the question it answers for the user, the data it examines and its limits, or, for unavailable
+/// types, the scan data it would need.
+/// </summary>
+/// <param name="Name">The user's goal in their own words. <paramref name="Examines"/> starts with the technical name.</param>
+public sealed record AnalysisType(AnalysisKind Kind, string Name, string Examines, string Limits)
 {
+    /// <summary>The default analysis, which other answers can point to by the name shown in the app.</summary>
+    internal const string DefaultName = "Where did my space go?";
+
     /// <summary>Scan data the type needs that the scanner does not capture; null when the type can run.</summary>
     public string? MissingData { get; init; }
     public bool IsAvailable => MissingData is null;
@@ -17,31 +24,31 @@ public sealed record AnalysisType(AnalysisKind Kind, string Name, string ShortNa
 
     public static IReadOnlyList<AnalysisType> All { get; } =
     [
-        new(AnalysisKind.LargestFolders, "Largest folders", "Largest folders",
-            "The 100 largest folders by size: the biggest space users and what is worth checking.",
+        new(AnalysisKind.LargestFolders, DefaultName,
+            "Largest folders: the 100 largest folders by size, for the main takeaway and what to do next.",
             "Nested folders overlap; individual files are not listed."),
-        new(AnalysisKind.SpaceDistribution, "Space distribution", "Distribution",
-            "How the scan divides into top-level folders and the main subfolders of the six largest, as shares of the total.",
+        new(AnalysisKind.SpaceDistribution, "How is my space divided?",
+            "Space distribution: how the scan divides into top-level folders and the main subfolders of the six largest, as shares of the total.",
             "Smaller folders are grouped; logical sizes can differ from the drive's used space."),
-        new(AnalysisKind.CleanupOpportunities, "Cleanup opportunities", "Cleanup",
-            "The largest folders in well-known cache, temporary, log, download, package and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step.",
+        new(AnalysisKind.CleanupOpportunities, "What can I review to free space?",
+            "Cleanup opportunities: the largest folders in well-known cache, temporary, log, download, package and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step.",
             "Cleanup locations are matched by name and location; Git status is checked locally. Contents and backups are not verified, so nothing is confirmed safe to delete."),
-        new(AnalysisKind.SelectedFolder, "Selected folder", "Selected folder",
-            "The folder open in the space map: how its subfolders and files divide it, and its largest nested folders.",
+        new(AnalysisKind.SelectedFolder, "Explain this folder",
+            "Selected folder: how the subfolders and files of the folder open in the space map divide it, and its largest nested folders.",
             "Open a folder below the scan root first; individual files are not listed."),
-        new(AnalysisKind.LargestFiles, "Largest files", "Largest files", "The biggest individual files.", "")
+        new(AnalysisKind.LargestFiles, "Largest files", "The biggest individual files.", "")
         {
             MissingData = "individual file names and sizes. The scanner keeps folder totals only, and DiskVibe does not share file names."
         },
-        new(AnalysisKind.FileTypes, "File types", "File types", "Space used by each kind of file, such as videos or archives.", "")
+        new(AnalysisKind.FileTypes, "File types", "Space used by each kind of file, such as videos or archives.", "")
         {
             MissingData = "file extensions, which the scanner does not record. Types are never guessed from folder sizes."
         },
-        new(AnalysisKind.OldFiles, "Old files", "Old files", "Large files that have not changed or been opened for a long time.", "")
+        new(AnalysisKind.OldFiles, "Old files", "Large files that have not changed or been opened for a long time.", "")
         {
             MissingData = "file modification and access times, which the scanner does not record."
         },
-        new(AnalysisKind.DuplicateFiles, "Duplicate files", "Duplicate files", "Identical copies of the same file.", "")
+        new(AnalysisKind.DuplicateFiles, "Duplicate files", "Identical copies of the same file.", "")
         {
             MissingData = "file sizes and content hashes. Hashing reads file contents, which DiskVibe never does."
         }
@@ -195,14 +202,15 @@ public static partial class AnalysisPayloadBuilder
         Analysis type: Space distribution. The JSON shows how the scanned data divides into the scan's top-level folders
         and the main subfolders of the largest ones. Each level partitions its parent, and shares are already given.
         Write a short, skimmable Markdown answer, under 160 words before the follow-up questions:
-        1. First line, no heading: the scan result and a quick disk overview, for example
-           "**Scan complete** · 50 GiB ReFS drive · 24.7 GiB free (49%)". If the status is incomplete, say so briefly.
+        1. The takeaway: which areas hold most of the data and what that says about how this drive is used.
         2. "## Where the space goes": up to 5 one-line bullets, largest first: `path` – size – share – what it most likely is.
+           Only if volumeUsedSize is present and differs from measuredSize by more than a tenth, end this section with one
+           line starting with "**Not measured:**" that says these shares cover only what was measured and lists possible
+           reasons (protected or skipped areas, compression, sparse files, filesystem metadata) without claiming which one applies.
         3. "## Inside the largest areas": up to 3 one-line bullets naming the subfolders that dominate the biggest areas, with their share.
-        4. Only if volumeUsedSize is present and differs from measuredSize by more than a tenth: one line starting with
-           "**Not measured:**" that lists possible reasons (protected or skipped areas, compression, sparse files, filesystem
-           metadata) without claiming which one applies.
-        5. "## Follow-up questions": exactly 3 short questions the user could ask next about where the space goes, as bullets.
+        4. "## Follow-up questions": exactly 3 short questions the user could ask next about where the space goes, as bullets.
+        {{TakeawayRule}}
+        {{UncertaintyRule}}
         {{FollowUpGuidance}}
         Never add a subfolder to the folder that contains it. Quote sizes and shares as given; never write byte counts.
         Sizes are logical file lengths, not allocated space.
@@ -218,17 +226,19 @@ public static partial class AnalysisPayloadBuilder
         files, logs, downloads, package caches and virtual disks. Contents were not inspected, so nothing is confirmed disposable
         and matchedSize is not a reclaimable amount. Candidates never overlap.
         Git repository candidates are storage reviews, not disposable caches: use their prepared git fields and category safeStep.
-        Write a short, skimmable Markdown answer, under 170 words before the follow-up questions:
-        1. First line, no heading: the scan result, free space and what the matched locations hold, for example
-           "**Scan complete** · 24.7 GiB free (49%) · 9.8 GiB in 23 matched locations". If the status is incomplete, say so briefly.
-        2. "## Cleanup candidates": up to 5 one-line bullets, largest first: `path` – size – category – the category's safeStep.
-        3. "## Before you clean": up to 3 one-line bullets on what to verify first, such as files in use, app data that is not
-           re-created, personal files, or losing the option to roll back Windows.
-        4. "## Follow-up questions": exactly 3 short questions the user could ask next, as bullets, such as how to safely clear
+        Write a short, skimmable Markdown answer, under 190 words before the follow-up questions:
+        1. The takeaway: what kind of data is worth reviewing and where to start.
+        2. "## Next steps": 2 or 3 numbered steps, or fewer only when there are fewer candidates. Base each "Do" on the
+           candidate's safeStep. One step may cover up to 3 candidates of the same category, each with its `path` and size.
+           Useful checks are files in use, app data that is not re-created, personal files, and losing the option to roll back Windows.
+        3. "## Follow-up questions": exactly 3 short questions the user could ask next, as bullets, such as how to safely clear
            a specific candidate.
+        {{TakeawayRule}}
+        {{StepFormat}}
+        {{UncertaintyRule}}
         {{FollowUpGuidance}}
-        If candidates is empty, say that no well-known cleanup locations were found and suggest the Largest folders or
-        Space distribution analysis instead. Quote sizes as given; never write byte counts.
+        If candidates is empty, make the takeaway that no well-known cleanup locations were found, suggest
+        "{{AnalysisType.DefaultName}}" instead and leave out the next steps. Quote sizes as given; never write byte counts.
         Sizes are logical file lengths, not allocated space.
         {{Safety}}
 
@@ -241,14 +251,14 @@ public static partial class AnalysisPayloadBuilder
         Analysis type: Selected folder. The user opened "folder" in DiskVibe and wants to understand it. Its subfolders,
         otherFolders and filesDirectlyInside add up to its size, and share is a share of that folder. largestNested lists
         deeper folders: never add one to the folder it is includedIn.
-        Write a short, skimmable Markdown answer, under 160 words before the follow-up questions:
-        1. First line, no heading: the folder, its size and its share of the scan, for example
-           "**`D:\Projects`** · 18.2 GiB · 9% of scanned data". If it is incomplete, say so briefly.
-        2. "## What it holds": up to 4 one-line bullets, largest first: `path` – size – share – what it most likely is.
-        3. "## Worth checking here": up to 3 one-line bullets on likely reclaimable categories inside this folder (caches,
-           temporary files, installers, logs, containers or VMs, build artifacts), only when the data supports it,
-           each with a safe manual step.
+        Write a short, skimmable Markdown answer, under 180 words before the follow-up questions:
+        1. The takeaway: what this folder most likely is, what fills it and whether anything in it is worth reviewing.
+        2. "## What it holds": up to 3 one-line bullets, largest first: `path` – size – share – what it most likely is.
+        3. "## Next steps": 1 or 2 numbered steps for this folder. Leave this section out when the data supports none.
         4. "## Follow-up questions": exactly 3 short questions the user could ask next about this folder, as bullets.
+        {{TakeawayRule}}
+        {{StepFormat}}
+        {{UncertaintyRule}}
         {{FollowUpGuidance}}
         Quote sizes and shares as given; never write byte counts. Sizes are logical file lengths, not allocated space.
         {{Safety}}
@@ -258,7 +268,8 @@ public static partial class AnalysisPayloadBuilder
 
     /// <summary>
     /// Builds the message for an analysis type. Every type shares at most 100 folders and never file names or contents.
-    /// <paramref name="includeRoot"/> applies to Largest folders only; Selected folder needs a <paramref name="folder"/> of this scan.
+    /// <paramref name="includeRoot"/> applies to <see cref="AnalysisKind.LargestFolders"/> only; <see cref="AnalysisKind.SelectedFolder"/>
+    /// needs a <paramref name="folder"/> of this scan.
     /// </summary>
     public static AnalysisPayload Build(ScanSnapshot snapshot, AnalysisKind kind, bool maskProfiles, bool includeRoot = false, FolderEntry? folder = null)
         => kind switch
@@ -267,7 +278,7 @@ public static partial class AnalysisPayloadBuilder
             AnalysisKind.SpaceDistribution => BuildDistribution(snapshot, maskProfiles),
             AnalysisKind.CleanupOpportunities => BuildCleanup(snapshot, maskProfiles),
             AnalysisKind.SelectedFolder => BuildSelectedFolder(snapshot,
-                folder ?? throw new ArgumentNullException(nameof(folder), "Selected folder needs a folder from this scan."), maskProfiles),
+                folder ?? throw new ArgumentNullException(nameof(folder), "This analysis needs a folder from this scan."), maskProfiles),
             _ => throw new ArgumentException($"{AnalysisType.Get(kind).Name} needs {AnalysisType.Get(kind).MissingData}", nameof(kind))
         };
 
