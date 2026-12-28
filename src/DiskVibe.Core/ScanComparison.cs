@@ -30,6 +30,8 @@ public sealed record FolderChange(string Path, FolderChangeKind Kind, long? Befo
     public bool IsApproximate => Kind == FolderChangeKind.NotRecordedBefore && BeforeBound > 0;
     /// <summary>The scans cannot tell how this folder changed, because a folder that lists it could not be fully read.</summary>
     public bool IsUnknown => Kind == FolderChangeKind.NotFound || (Kind == FolderChangeKind.NotRecordedBefore && BeforeBound is null);
+    /// <summary>How large an approximate or unknown change could be; zero when the change is confirmed.</summary>
+    public long UncertainBytes => IsUnknown || IsApproximate ? Math.Max(After, Before ?? 0) : 0;
 
     public string BeforeText(IFormatProvider? provider = null) => Kind switch
     {
@@ -133,10 +135,33 @@ public sealed class ScanComparison
     public IReadOnlyList<string> Warnings { get; }
     /// <summary>Explains bounded earlier sizes when the saved scan kept only its largest folders.</summary>
     public string? RecordingNote { get; }
+    /// <summary>Why the different-method warning applies. It explains that warning; it does not replace it.</summary>
+    public string? MethodNote => SameMethod ? null : "The two scan methods treat hard links, protected folders and NTFS metadata differently, so a folder's size can differ even when its files did not change.";
     /// <summary>Explains the bounded search for changes in folders absent from the saved scan.</summary>
     public string? SelectionNote { get; private set; }
     /// <summary>The largest changes among recorded folders and the largest current unrecorded folders, excluding the root.</summary>
     public IReadOnlyList<FolderChange> LargestChanges { get; private set; } = [];
+    /// <summary>
+    /// The most any folder may have changed without the scans being able to confirm it: the size of a folder whose change is
+    /// unknown, or the upper bound of an approximate change. Zero when every checked change is exact.
+    /// </summary>
+    public long LargestUncertainBytes { get; private set; }
+    /// <summary>
+    /// The change in files directly inside the scanned root, such as page and hibernation files. No folder row holds them, so
+    /// <see cref="LargestChanges"/> does not include them. The path is the root's, but the sizes exclude its folders.
+    /// </summary>
+    public FolderChange RootFilesChange
+    {
+        get
+        {
+            long before = _baseline.Folders[0].DirectBytes, after = Current.Root.DirectBytes;
+            var kind = after > before ? FolderChangeKind.Grown : after < before ? FolderChangeKind.Shrunk : FolderChangeKind.Unchanged;
+            return new(Current.Root.Path, kind, before, after)
+            {
+                Incomplete = Current.Root.ListingIncomplete || _baseline.Folders[0].ListingIncomplete
+            };
+        }
+    }
 
     /// <exception cref="ArgumentException">The saved scan covers another scope.</exception>
     public static ScanComparison Create(ScanSnapshot current, SavedScan baseline, int largestChanges = DefaultLargestChanges,
@@ -263,6 +288,7 @@ public sealed class ScanComparison
         var smallestFirst = new PriorityQueue<FolderChange, FolderChange>(order);
         void Offer(FolderChange change)
         {
+            LargestUncertainBytes = Math.Max(LargestUncertainBytes, change.UncertainBytes);
             if (change.Significance <= 0) return;
             if (smallestFirst.Count < count) smallestFirst.Enqueue(change, change);
             else if (order.Compare(change, smallestFirst.Peek()) > 0) smallestFirst.EnqueueDequeue(change, change);
@@ -290,7 +316,7 @@ public sealed class ScanComparison
         if (!SameVolume)
             warnings.Add($"The drive's label, file system or capacity changed since the saved scan. If another disk now uses {Current.Volume.Root.TrimEnd('\\')}, these changes are not meaningful.");
         if (!SameMethod)
-            warnings.Add($"The scans counted space differently ({baseline.Method} before, {Current.Method} now). Hard links, protected folders and NTFS metadata are treated differently, so some changes reflect accounting rather than real growth.");
+            warnings.Add($"The scans counted space differently ({baseline.Method} before, {Current.Method} now), so some changes may not be real.");
         if (baseline.IsIncomplete)
             warnings.Add($"The saved scan was incomplete ({Unreadable(baseline.ErrorCount)}). Changes in folders marked partial may come from unreadable areas.");
         if (Current.ErrorCount > 0 || Current.Root.Incomplete)

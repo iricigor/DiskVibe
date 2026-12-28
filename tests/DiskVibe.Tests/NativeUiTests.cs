@@ -353,6 +353,7 @@ public sealed class NativeUiTests
                     waitForCancellation = false;
                     RunWithDispatcher(() => VerifyHistoryAndComparisonAsync(main, directory, history, sent));
                     Assert.Equal(7, sent.Count);
+                    RunWithDispatcher(() => VerifyComparisonSummaryAsync(history, performanceSettingsPath));
 
                     RunWithDispatcher(() => VerifyFreeTextQuestionsAsync(snapshot, history, performanceSettingsPath));
 
@@ -870,6 +871,175 @@ public sealed class NativeUiTests
         }
     }
 
+    /// <summary>What a text built from runs and links says, and what a screen reader reads for it.</summary>
+    private static string Shown(TextBlock block)
+    {
+        string text = string.Concat(Descendants(block).OfType<Run>().Select(run => run.Text));
+        Assert.Equal(text, new System.Windows.Automation.Peers.TextBlockAutomationPeer(block).GetName());
+        return text;
+    }
+
+    /// <summary>
+    /// A comparison opens with the folder that grew most and lists the largest changes first. Links in the sentence only
+    /// navigate, totals and limits stay one button away, and warnings are always shown without crowding out the answer.
+    /// </summary>
+    private static async Task VerifyComparisonSummaryAsync(ScanHistoryStore history, string settingsPath)
+    {
+        const long GiB = 1L << 30;
+        var volume = new VolumeInfo(@"C:\", "UI test", "NTFS", 2000 * GiB, 900 * GiB);
+        static Dictionary<FolderEntry, FolderEntry[]> Children(ScanSnapshot scan) => scan.Folders.Where(f => f.Parent is not null)
+            .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray());
+        ScanSnapshot Scan(DateTimeOffset capturedAt, string method, long errors, params (string Path, double Size)[] sizes)
+        {
+            var folders = new List<FolderEntry>();
+            foreach (var (path, size) in sizes)
+                folders.Add(new(path, folders.Find(f => f.Path == Path.GetDirectoryName(path))) { RecursiveBytes = (long)(size * GiB) });
+            return new(volume, @"C:\", method, capturedAt, TimeSpan.Zero, folders, 0, errors, []);
+        }
+        var now = DateTimeOffset.Now;
+        (string, double)[] earlier = [(@"C:\", 520), (@"C:\Games", 300), (@"C:\Users", 200), (@"C:\Users\Docker", 100), (@"C:\Media", 10), (@"C:\Old", 6), (@"C:\Notes", 1)];
+        var current = Scan(now, "NTFS raw MFT (unique file IDs)", 0,
+            (@"C:\", 530.01), (@"C:\Games", 300), (@"C:\Users", 212), (@"C:\Users\Docker", 112), (@"C:\Media", 14), (@"C:\Notes", 1.01));
+        var saved = history.Save(Scan(now.AddDays(-7), current.Method, 0, earlier))!;
+        var doubtful = history.Save(Scan(now.AddDays(-8), "Standard enumeration (2 workers)", 0, earlier))!;
+        var incomplete = new ScanHistoryStore(history.Location, maxFolders: 6).Save(Scan(now.AddDays(-9), "Standard enumeration (2 workers)", 3, earlier))!;
+        const string answer = """
+            **Docker probably keeps new images.** It grew most.
+
+            ## Next steps
+
+            1. **Docker data** – `C:\Users\Docker`, +12 GiB since the earlier scan
+               - **Check first:** no container is needed.
+
+            ## Follow-up questions
+
+            - What is stored in Docker data?
+            - How do I limit Docker growth?
+            - Which folders grew in Media?
+            """;
+        var sent = new List<AnalysisPayload>();
+        var main = new MainWindow((payload, _, _) => { sent.Add(payload); return Task.FromResult(answer); }, refreshDrives: false, history: history,
+            activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()), performanceSettingsPath: settingsPath);
+        try
+        {
+            main.Drives.Add(volume);
+            main.SelectedDrive = volume;
+            main.PresentSnapshot(current, Children(current));
+            main.OpenDrive(volume);
+            await main.SummarizeCompletedScanAsync(current, true);
+            await StopPrefetchAsync(main);
+            var headline = (TextBlock)main.FindName("ComparisonHeadline");
+            var secondary = (TextBlock)main.FindName("ComparisonSecondary");
+            var details = (ToggleButton)main.FindName("ComparisonDetailsToggle");
+            var totals = (TextBlock)main.FindName("ComparisonDetails");
+            var notice = (Border)main.FindName("ComparisonWarningsNotice");
+            var grid = (DataGrid)main.FindName("FolderGrid");
+            var content = (FrameworkElement)main.Content;
+            (main.ShowActivated, main.WindowStartupLocation) = (false, WindowStartupLocation.Manual);
+            (main.Left, main.Top, main.Width, main.Height) = (-10_000, -10_000, 1280, 800);
+            main.Show();
+            void Layout()
+            {
+                PumpMessages();
+                main.UpdateLayout();
+            }
+            string[] Rows() => [.. main.Rows.Select(row => row.Name)];
+            Layout();
+            string[] bySize = ["Games", "Users", "Media", "Notes"];
+            Assert.Equal(bySize, Rows());
+            Assert.False(details.IsVisible);
+            Assert.False(headline.IsVisible);
+
+            await main.CompareAsync(saved);
+            Layout();
+            Assert.StartsWith("Docker grew the most: +12 GiB since ", Shown(headline));
+            Assert.Equal("Other increases: Media +4 GiB. Largest decrease: Old (removed) \u22126 GiB.", Shown(secondary));
+            Assert.True(headline.IsVisible && secondary.IsVisible && details.IsVisible);
+            Assert.False(totals.IsVisible);
+            Assert.False(notice.IsVisible);
+            // Largest change first, whatever the folder's size; a removed folder takes its place among them.
+            Assert.Equal(["Users", "Old (removed)", "Media", "Notes", "Games"], Rows());
+            Assert.Equal([true, true, true, false, false], main.Rows.Select(row => row.IsLargeChange));
+            Assert.Equal("Folder changes", main.FolderTableTitle);
+            var change = VisualDescendants(grid).OfType<TextBlock>().Where(cell => cell.Text is "+12 GiB" or "+4 GiB" or "no change" && cell.DataContext is FolderRow).ToArray();
+            Assert.Equal([FontWeights.SemiBold, FontWeights.SemiBold, FontWeights.Normal], change.Select(cell => cell.FontWeight));
+
+            var comparison = main.Comparison!;
+            await main.ExplainChangesAsync(comparison, ComparisonPayloadBuilder.Build(comparison, true));
+            Assert.Equal(3, main.FollowUps.Count);
+            var state = (main.AnalysisText, main.AnswerScope, main.AnalysisCaption, main.AnalysisStatus, string.Join("|", main.FollowUps), sent.Count);
+            Assert.Equal($"About the changes since {saved.CapturedAt.LocalDateTime:g}: UI test (C:)", main.AnswerScope);
+
+            // The removed folder is named but not linked: this scan has no place to show for it.
+            var links = headline.Inlines.Concat(secondary.Inlines).OfType<Hyperlink>().ToArray();
+            Assert.Equal([@"Show C:\Users\Docker in map", @"Show C:\Media in map"], links.Select(System.Windows.Automation.AutomationProperties.GetName));
+            links[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            Layout();
+            Assert.Equal((@"C:\Users", "Docker"), (main.CurrentPath, main.Selection!.Folder.Name));
+            Assert.StartsWith("Docker grew the most", Shown(headline));
+
+            // Space on the focused button opens the details, and nothing that warns ever waits behind it.
+            Assert.True(details.Focusable && details.IsTabStop);
+            details.IsChecked = true;
+            Layout();
+            Assert.True(totals.IsVisible);
+            Assert.StartsWith("Compared with the scan from", totals.Text);
+            Assert.Contains("Users: 200 GiB → 212 GiB", totals.Text);
+            details.IsChecked = false;
+
+            main.Navigate(current.Root);
+            // The bar takes its height from the answer and the table, so both must keep enough room beside it, warnings included.
+            var pane = (FrameworkElement)main.FindName("InsightsPane");
+            var evidence = (Grid)main.FindName("EvidencePane");
+            var scroller = (ScrollViewer)main.FindName("ComparisonDetailsScroller");
+            foreach (var (baseline, warnings, floor) in new[] { (saved, 0, 140), (doubtful, 1, 120), (incomplete, 2, 100) })
+            {
+                await main.CompareAsync(baseline);
+                Layout();
+                Assert.Equal(warnings, main.ComparisonWarnings.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length);
+                Assert.Equal(warnings > 0, notice.IsVisible);
+                Assert.Equal(warnings > 0, Shown(headline).Contains("may have grown the most"));
+                foreach (var size in new[] { new Size(1400, 960), new Size(1280, 800), new Size(1100, 760) })
+                {
+                    (content.Width, content.Height) = (size.Width, size.Height);
+                    foreach (bool open in new[] { true, false })
+                    {
+                        details.IsChecked = open;
+                        PumpMessages();
+                        content.Measure(size);
+                        content.Arrange(new Rect(size));
+                        content.UpdateLayout();
+                        double answerHeight = ((MarkdownView)main.FindName("SummaryView")).ActualHeight;
+                        Assert.True(answerHeight >= (open ? 40 : floor), $"Only {answerHeight} is left for the answer at {size} with {warnings} warnings, totals {open}.");
+                        double lowest = VisualDescendants(pane).OfType<ButtonBase>().Where(button => button.IsVisible)
+                            .Max(button => button.TranslatePoint(new Point(0, button.ActualHeight), pane).Y);
+                        Assert.True(lowest <= pane.ActualHeight, $"The Copilot pane is clipped at {size} with {warnings} warnings, totals {open}.");
+                        double rows = evidence.RowDefinitions.Sum(row => row.ActualHeight);
+                        Assert.True(rows <= evidence.ActualHeight + 1, $"Evidence needs {rows} of {evidence.ActualHeight} at {size} with {warnings} warnings, totals {open}.");
+                        // Notes that do not fit scroll, and then the keyboard can reach them.
+                        Assert.Equal(open && scroller.ScrollableHeight > 0, scroller.Focusable);
+                    }
+                }
+                (content.Width, content.Height) = (double.NaN, double.NaN);
+            }
+
+            await main.CompareAsync(null);
+            Layout();
+            Assert.Equal(bySize, Rows());
+            Assert.Equal("Folder breakdown", main.FolderTableTitle);
+            Assert.False(headline.IsVisible || details.IsVisible || notice.IsVisible);
+            Assert.Equal(state, (main.AnalysisText, main.AnswerScope, main.AnalysisCaption, main.AnalysisStatus, string.Join("|", main.FollowUps), sent.Count));
+        }
+        finally
+        {
+            main.Close();
+            await main.InsightsTask;
+            history.Delete(saved);
+            history.Delete(doubtful);
+            history.Delete(incomplete);
+        }
+    }
+
     /// <summary>
     /// Saves a scan, changes the folder, rescans and compares: change columns, removed rows, warnings, the reviewed
     /// comparison message and its follow-up, and choosing or deleting saved scans in the history window.
@@ -916,8 +1086,11 @@ public sealed class NativeUiTests
             Assert.Same(comparison, main.Comparison);
         }
         Assert.Equal("", main.ComparisonWarnings);
-        Assert.Contains("Compared with the scan from", main.HistoryText);
-        Assert.Contains("used space +9.8 KiB".Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), main.HistoryText);
+        // A few KiB are no reason to name a folder, and the totals are not the first thing to read.
+        Assert.Equal("", main.HistoryText);
+        Assert.StartsWith("No folder changed much since", Shown((TextBlock)main.FindName("ComparisonHeadline")));
+        Assert.StartsWith("Compared with the scan from", main.ComparisonDetail);
+        Assert.Contains("used space +9.8 KiB".Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), main.ComparisonDetail);
         Assert.Equal((Visibility.Visible, Visibility.Visible, Visibility.Collapsed),
             (Column("Before").Visibility, Column("Change").Visibility, Column("Direct").Visibility));
         // Details adds file counts to a comparison, but the change columns keep the place of direct sizes.
@@ -968,6 +1141,8 @@ public sealed class NativeUiTests
         // A comparison is not one of the selectable analysis types, so its answer and follow-ups never claim to be one.
         Assert.Null(approved.Kind);
         Assert.StartsWith("What changed since", main.AnalysisCaption);
+        string scope = $"About the changes since {saved.CapturedAt.LocalDateTime:g}: {volume.DisplayName}";
+        Assert.Equal(scope, main.AnswerScope);
         using (var json = JsonDocument.Parse(approved.SnapshotJson))
         {
             var folders = json.RootElement.GetProperty("folders").EnumerateArray().ToArray();
@@ -981,6 +1156,7 @@ public sealed class NativeUiTests
         Assert.Contains("same comparison", main.AnalysisStatus);
         Assert.DoesNotContain("snapshot comes from", sent[^1].Prompt);
         Assert.StartsWith("What changed since", main.AnalysisCaption);
+        Assert.Equal(scope, main.AnswerScope);
 
         // The history window offers the previous scan of this drive, never the open results themselves.
         string otherRoot = volume.Root.Equals(@"Q:\", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\";
@@ -1029,6 +1205,9 @@ public sealed class NativeUiTests
         await main.RefreshHistoryAsync();
         Assert.False(main.IsComparing);
         Assert.False(main.CanCompareWithPrevious);
+        // The answer is still about those changes, although they are no longer shown.
+        Assert.Equal(scope, main.AnswerScope);
+        Assert.StartsWith("What changed since", main.AnalysisCaption);
         Assert.Equal(Visibility.Visible, Column("Direct").Visibility);
         main.ShowDetails = false;
         Assert.Equal(["Folder", "Total size"], VisibleColumns(main));
