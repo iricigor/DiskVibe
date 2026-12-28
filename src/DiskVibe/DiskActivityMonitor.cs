@@ -24,6 +24,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     private string _status = "", _diskError = "", _processText = "", _scanContext = "";
     private string _pressureText = "", _pressureDetail = "", _pressureBrief = "";
     private ScanActivityReport? _lastReport;
+    private VirtualDiskBacking? _scanBacking;
 
     public DiskActivityMonitor(Func<IDiskActivitySource> createSource, Func<IEnumerable<VolumeInfo>> drives, TimeSpan? interval = null)
     {
@@ -31,7 +32,8 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         _drives = drives;
         Interval = interval ?? TimeSpan.FromSeconds(1);
         VisibleDisks = CollectionViewSource.GetDefaultView(Disks);
-        VisibleDisks.Filter = item => _recorder is null || ((DiskActivityRow)item).Disk.Holds(_recorder.Root);
+        VisibleDisks.Filter = item => _recorder is null || ((DiskActivityRow)item).Disk.Holds(_recorder.Root)
+            || IsBackingDisk(((DiskActivityRow)item).Disk);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -41,7 +43,31 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     /// <summary>One row per physical disk, in disk-number order.</summary>
     public ObservableCollection<DiskActivityRow> Disks { get; } = [];
     public ICollectionView VisibleDisks { get; }
-    public bool HasScanDisk => !IsScanning || !VisibleDisks.IsEmpty;
+    public bool HasScanDisk => _recorder is not { } recorder || Disks.Any(r => r.Disk.Holds(recorder.Root));
+    public string ScanBackingNotice
+    {
+        get
+        {
+            if (_scanBacking is not { } backing) return "";
+            string missing = string.Join(", ", backing.DiskNumbers.Where(n => !Disks.Any(r => r.Disk.Number == n)).Select(n => $"Disk {n}"));
+            return (backing.Error is { } error ? $"Backing disk lookup: {error} " : "")
+                + (missing.Length > 0 ? $"No performance counters reported yet for backing {missing}. " : "")
+                + (backing.DiskNumbers.Count > 0
+                    ? "Identified backing disks are included below when available. Their activity includes other drives and apps; do not add it to the virtual disk's activity."
+                    : "");
+        }
+    }
+    public string ScanLoadExplanation
+    {
+        get
+        {
+            if (!IsRunning) return "Turn on Monitor performance to see whether storage is holding up the scan.";
+            var busy = VisibleDisks.Cast<DiskActivityRow>().Where(r => r.Disk.ActivePercent >= DiskPressure.BusyPercent).ToArray();
+            return busy.Length == 0 ? "Disk activity does not currently identify a storage bottleneck."
+                : string.Join(" ", busy.Select(r => $"{r.Label} is {r.Active} active, with response time {r.Response}."))
+                    + " Small metadata requests can keep storage busy even at low MiB/s; this does not prove which app is responsible.";
+        }
+    }
     public string ScanDiskUnavailable => _recorder is { } recorder
         ? $"Windows has not identified a local physical disk holding {recorder.Root.TrimEnd('\\')}. Network and optical drives have no local disk row."
         : "";
@@ -126,19 +152,36 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         DiskError = "";
         ProcessText = "";
         Disks.Clear();
+        RefreshVisibleDisks();
         UpdatePressure();
     }
 
     /// <summary>Starts recording a scan. Samples are added only while monitoring runs.</summary>
     public void BeginScan(string root, string method)
     {
+        _scanBacking = null;
+        Notify(nameof(ScanBackingNotice));
         _recorder = new ScanActivityRecorder(root, method, Interval, ProcessIo.Current());
         _recorderObserved = IsRunning;
         ScanContext = $"Scanning {root.TrimEnd('\\')} with {method}. Samples taken during the scan are shaded.";
+        foreach (var row in Disks) Update(row, row.Disk, true, sampled: false);
         RefreshVisibleDisks();
         UpdatePressure();
         LastReport = null;
     }
+
+    public void SetScanBacking(VirtualDiskBacking backing)
+    {
+        if (_recorder is null) return;
+        _scanBacking = backing;
+        Notify(nameof(ScanBackingNotice));
+        foreach (var row in Disks) Update(row, row.Disk, true, sampled: false);
+        RefreshVisibleDisks();
+        UpdatePressure();
+    }
+
+    private bool IsBackingDisk(DiskActivity disk) => disk.Number is { } number
+        && _scanBacking?.DiskNumbers.Contains(number) == true;
 
     /// <summary>Ends the scan's recording. A report is kept only when monitoring ran at some point during the scan.</summary>
     public void EndScan(string outcome, TimeSpan? elapsed = null)
@@ -146,11 +189,15 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         if (_recorder is { } recorder && (_recorderObserved || recorder.Samples > 0))
             LastReport = recorder.Complete(outcome, elapsed, ProcessIo.Current()) with
             {
-                Notes = Disks.Where(r => r.IsScanTarget && r.HasNote).Select(r => $"{r.Label}: {r.Note}").ToArray()
+                Notes = Disks.Where(r => (r.IsScanTarget || IsBackingDisk(r.Disk)) && r.HasNote)
+                    .Select(r => $"{r.Label}: {r.Note}").Concat(ScanBackingNotice.Length > 0 ? [ScanBackingNotice] : []).ToArray()
             };
         _recorder = null;
+        _scanBacking = null;
+        Notify(nameof(ScanBackingNotice));
         _recorderObserved = false;
         ScanContext = "";
+        foreach (var row in Disks) Update(row, row.Disk, false, sampled: false);
         RefreshVisibleDisks();
         UpdatePressure();
     }
@@ -262,7 +309,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
     private void ShowUnavailable(DiskActivityRow row, bool scanning)
         => Update(row, new DiskActivity(row.Disk.Instance) { Number = row.Disk.Number, Volumes = row.Disk.Volumes }, scanning);
 
-    private void Update(DiskActivityRow row, DiskActivity disk, bool scanning)
+    private void Update(DiskActivityRow row, DiskActivity disk, bool scanning, bool sampled = true)
     {
         var volumes = _drives().Where(d => disk.Holds(d.Root)).ToArray();
         var details = new List<string>();
@@ -278,7 +325,12 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
             notes.Add("A virtual disk is an image file stored on another disk, so its reads and writes also appear on that disk.");
         bool target = _recorder is { } recorder && disk.Holds(recorder.Root);
         if (target) details.Add("scanning");
-        row.Update(disk, string.Join(" • ", details), string.Join(" ", notes), scanning, target);
+        if (IsBackingDisk(disk))
+        {
+            details.Add("backing disk");
+            notes.Add("Stores the scanned virtual disk. These whole-disk values include other activity; do not add them to the virtual disk's values.");
+        }
+        row.Update(disk, string.Join(" • ", details), string.Join(" ", notes), scanning, target, IsBackingDisk(disk), sampled);
     }
 
     private void RefreshVisibleDisks()
@@ -286,6 +338,7 @@ public sealed class DiskActivityMonitor : INotifyPropertyChanged, IDisposable
         VisibleDisks.Refresh();
         Notify(nameof(HasScanDisk));
         Notify(nameof(ScanDiskUnavailable));
+        Notify(nameof(ScanBackingNotice));
     }
 
     public void Dispose() => Stop();
@@ -319,6 +372,8 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
     public bool HasNote => Note.Length > 0;
     /// <summary>True while this disk holds the drive being scanned.</summary>
     public bool IsScanTarget { get; private set; }
+    public bool IsScanBacking { get; private set; }
+    public string ScanRole => IsScanBacking ? "Backing disk" : IsScanTarget ? "Scanned disk" : "";
     public string Active => ActivityFormat.Percent(Disk.ActivePercent);
     public string Read => ActivityFormat.Rate(Disk.ReadBytesPerSecond);
     public string Write => ActivityFormat.Rate(Disk.WriteBytesPerSecond);
@@ -346,22 +401,26 @@ public sealed class DiskActivityRow(string instance) : INotifyPropertyChanged
     /// <summary>Whether a scan was running at each history sample.</summary>
     public bool[] ScanMarks { get; private set; } = [];
 
-    internal void Update(DiskActivity disk, string details, string note, bool scanning, bool target)
+    internal void Update(DiskActivity disk, string details, string note, bool scanning, bool target, bool backing = false, bool sampled = true)
     {
         Disk = disk;
         Details = details;
         Note = note;
         IsScanTarget = target;
-        _history.Enqueue(disk.ActivePercent);
-        Add(_reads, disk.ReadBytesPerSecond);
-        Add(_writes, disk.WriteBytesPerSecond);
-        Add(_transfers, disk.TransfersPerSecond);
-        Add(_responses, disk.ResponseMilliseconds);
-        _marks.Enqueue(scanning);
-        while (_history.Count > DiskActivityMonitor.HistoryLength) _history.Dequeue();
-        while (_marks.Count > DiskActivityMonitor.HistoryLength) _marks.Dequeue();
-        History = _history.ToArray();
-        ScanMarks = _marks.ToArray();
+        IsScanBacking = backing;
+        if (sampled)
+        {
+            _history.Enqueue(disk.ActivePercent);
+            Add(_reads, disk.ReadBytesPerSecond);
+            Add(_writes, disk.WriteBytesPerSecond);
+            Add(_transfers, disk.TransfersPerSecond);
+            Add(_responses, disk.ResponseMilliseconds);
+            _marks.Enqueue(scanning);
+            while (_history.Count > DiskActivityMonitor.HistoryLength) _history.Dequeue();
+            while (_marks.Count > DiskActivityMonitor.HistoryLength) _marks.Dequeue();
+            History = _history.ToArray();
+            ScanMarks = _marks.ToArray();
+        }
         PropertyChanged?.Invoke(this, new(string.Empty));
     }
 

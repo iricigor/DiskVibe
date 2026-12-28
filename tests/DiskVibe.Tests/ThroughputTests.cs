@@ -5,6 +5,33 @@ namespace DiskVibe.Tests;
 
 public sealed class ThroughputTests
 {
+    [Fact]
+    public void StandardScanCoverageUsesUsedSpaceWithoutClaimingCompletion()
+    {
+        var volume = new VolumeInfo(@"R:\", "Data", "ReFS", 1000, 200);
+        var progress = new ScanProgress(10, 20, 400, 0, 0, TimeSpan.FromSeconds(10));
+        Assert.Equal(50, ScanFeedback.EstimatedPercent(volume, progress, false));
+        Assert.Equal(99, ScanFeedback.EstimatedPercent(volume, progress with { Bytes = 1200 }, false));
+        Assert.Equal(0, ScanFeedback.EstimatedPercent(volume, progress with { Bytes = 0 }, false));
+        Assert.Null(ScanFeedback.EstimatedPercent(volume, progress, true));
+        Assert.Null(ScanFeedback.EstimatedPercent(volume, progress with { Phase = "Checking Git repositories locally" }, false));
+        Assert.Null(ScanFeedback.EstimatedPercent(volume with { FreeBytes = 1000 }, progress, false));
+        Assert.Null(ScanFeedback.EstimatedPercent(volume with { FreeBytes = -1 }, progress, false));
+        Assert.Null(ScanFeedback.EstimatedPercent(volume, progress with { Bytes = -1 }, false));
+    }
+
+    [Fact]
+    public void StandardScanExplainsTheActualFastModeConstraint()
+    {
+        var volume = new VolumeInfo(@"R:\", "Data", "ReFS", 1000, 200);
+        Assert.Contains("ReFS, not NTFS", ScanFeedback.MethodExplanation(volume, false, false, true));
+        var ntfs = volume with { FileSystem = "NTFS" };
+        Assert.Contains("administrator access", ScanFeedback.MethodExplanation(ntfs, false, false, true));
+        Assert.Contains("turned off", ScanFeedback.MethodExplanation(ntfs, false, true, false));
+        Assert.Contains("not a local NTFS", ScanFeedback.MethodExplanation(ntfs with { IsLocal = false }, false, true, true));
+        Assert.StartsWith("Fast scan", ScanFeedback.MethodExplanation(ntfs, true, true, true));
+    }
+
     [Theory]
     [InlineData(0, "0")]
     [InlineData(0.25, "0.25")]

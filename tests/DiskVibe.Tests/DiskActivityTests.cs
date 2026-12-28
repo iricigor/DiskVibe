@@ -9,6 +9,43 @@ public sealed class DiskActivityTests
     private const double MiB = 1024 * 1024;
 
     [Fact]
+    public void VirtualScanShowsOnlyConfirmedBackingDisksAndExplainsLookupFailures()
+    {
+        VolumeInfo[] drives =
+        [
+            new(@"C:\", "Host", "NTFS", 100, 50) { Media = DriveMedia.Ssd },
+            new(@"D:\", "Unrelated", "NTFS", 100, 50) { Media = DriveMedia.Hdd },
+            new(@"R:\", "Virtual", "ReFS", 100, 50) { Media = DriveMedia.Virtual }
+        ];
+        var sample = Sample(Disk("0 C:", 100, MiB, 150), Disk("1 D:", 100, MiB, 150), Disk("2 R:", 100, MiB, 150));
+        using var monitor = new DiskActivityMonitor(() => new FakeSource(sample), () => drives, TimeSpan.FromHours(1));
+        monitor.Start();
+        monitor.Apply(sample);
+        monitor.BeginScan(@"R:\", "Standard enumeration (2 workers)");
+        Assert.Equal("Disk 2 (R:)", Assert.Single(monitor.VisibleDisks.Cast<DiskActivityRow>()).Label);
+        monitor.SetScanBacking(new([8], null));
+        Assert.Contains("No performance counters reported yet for backing Disk 8", monitor.ScanBackingNotice);
+        Assert.Single(monitor.VisibleDisks.Cast<DiskActivityRow>());
+        monitor.SetScanBacking(new([0], null));
+        Assert.Equal(["Disk 0 (C:)", "Disk 2 (R:)"], monitor.VisibleDisks.Cast<DiskActivityRow>().Select(r => r.Label));
+        Assert.Equal("Backing disk", monitor.Disks[0].ScanRole);
+        Assert.All(monitor.Disks, r => Assert.Single(r.History));
+        Assert.Contains("response time", monitor.ScanLoadExplanation);
+        Assert.Contains("do not add", monitor.ScanBackingNotice);
+        monitor.Apply(sample);
+        monitor.EndScan("Completed");
+        Assert.Contains("Stores the scanned virtual disk", monitor.LastReport!.ToText());
+        Assert.All(monitor.Disks, r => Assert.False(r.IsScanBacking));
+        Assert.Empty(monitor.ScanBackingNotice);
+        monitor.BeginScan(@"R:\", "Standard enumeration (2 workers)");
+        monitor.SetScanBacking(new([], "Access is denied"));
+        Assert.Single(monitor.VisibleDisks.Cast<DiskActivityRow>());
+        Assert.Contains("Access is denied", monitor.ScanBackingNotice);
+        monitor.EndScan("Cancelled");
+        Assert.Contains("Access is denied", monitor.LastReport!.ToText());
+    }
+
+    [Fact]
     public void PhysicalDiskInstancesIdentifyTheDiskAndEveryVolumeOnIt()
     {
         var shared = DiskActivity.FromInstance("0 C: d:");
