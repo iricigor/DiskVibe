@@ -40,8 +40,9 @@
                     <TextBlock Text="Storage &amp; Drives" FontSize="14" Foreground="{DynamicResource MutedBrush}"/>
                 </StackPanel>
                 <DockPanel VerticalAlignment="Center" Visibility="{Binding ShowDrives, Converter={StaticResource VisibleWhenFalse}}">
-                    <Button Style="{StaticResource BreadcrumbButton}" Click="BackToDrives_Click" IsEnabled="{Binding CanLeaveResults}"
-                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Back to all drives" AutomationProperties.Name="Back to This PC">
+                    <Button x:Name="BackToDrivesButton" Style="{StaticResource BreadcrumbButton}" Click="BackToDrives_Click"
+                            WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="{Binding BackToDrivesHint}" AutomationProperties.Name="Back to This PC"
+                            AutomationProperties.HelpText="{Binding BackToDrivesHint}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE72B;" FontFamily="Segoe MDL2 Assets" FontSize="12" VerticalAlignment="Center" Margin="0,1,8,0"/>
                             <TextBlock Text="This PC" FontSize="14"/>
@@ -323,7 +324,10 @@
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="Visibility" Value="Visible"/>
-                            <Style.Triggers><DataTrigger Binding="{Binding ScanNotice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ScanNotice}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                <DataTrigger Binding="{Binding ShowScanResults}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
                         </Style>
                     </Border.Style>
                     <DockPanel>
@@ -338,7 +342,9 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center" Margin="0,0,24,0">
                         <TextBlock Text="{Binding ScanStatus}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                        <TextBlock Text="{Binding ScanDetail}" FontSize="11" Margin="0,4,0,0" ToolTip="{Binding ScanDetailToolTip}">
+                        <TextBlock x:Name="ScanResultsTimeText" Text="{Binding ScanResultsTime}" Style="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"
+                                   Visibility="{Binding HasSnapshot, Converter={StaticResource VisibleWhenTrue}}"/>
+                        <TextBlock Text="{Binding ScanDetail}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" ToolTip="{Binding ScanDetailToolTip}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Muted}">
                                     <Style.Triggers><DataTrigger Binding="{Binding ScanDetail}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
@@ -354,7 +360,9 @@
                                         Style="{StaticResource DriveUsageBar}" Margin="0,4,0,0"/>
                     </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="Cancel scan" Click="CancelScan_Click" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"/>
+                        <Button x:Name="StopRefreshButton" Content="Stop refreshing" Click="StopRefresh_Click"
+                                Visibility="{Binding IsRefreshingScan, Converter={StaticResource VisibleWhenTrue}}" Padding="12,6"
+                                ToolTip="Stop the new scan and keep browsing the previous results. No files are changed."/>
                         <Button Content="Scan again" Click="Scan_Click" IsEnabled="{Binding CanScan}" Visibility="{Binding IsScanning, Converter={StaticResource VisibleWhenFalse}}"
                                 ToolTip="{Binding ScanHint}" ToolTipService.ShowOnDisabled="True" Padding="12,6"/>
                     </StackPanel>
@@ -415,7 +423,7 @@
                     </Grid>
                 </Border>
 
-                <Grid Grid.Row="3">
+                <Grid Grid.Row="3" x:Name="ScanResultsWorkspace" Visibility="{Binding ShowScanResults, Converter={StaticResource VisibleWhenTrue}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="5*" MinWidth="440"/>
                         <ColumnDefinition Width="20"/>
@@ -597,7 +605,7 @@
                                     <local:SpaceMap x:Name="Map" Margin="4" LabelBrush="{DynamicResource ForegroundBrush}" HaloBrush="{DynamicResource PanelBrush}"
                                                     AutomationProperties.Name="Space map showing folders and their largest subfolders. The folder selected in the table is outlined. Use the folder table below for keyboard navigation."/>
                                     <TextBlock Text="{Binding MapHint}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="340" TextAlignment="Center" IsHitTestVisible="False"/>
-                                    <!-- The map is empty while scanning, so live disk activity takes its place when monitoring is on. -->
+                                    <!-- Keep the previous map during a refresh; use the empty map for activity during a first scan. -->
                                     <ScrollViewer x:Name="ScanActivityView" VerticalScrollBarVisibility="Auto" Background="{DynamicResource PanelBrush}">
                                         <ScrollViewer.Style>
                                             <Style TargetType="ScrollViewer">
@@ -606,6 +614,7 @@
                                                     <MultiDataTrigger>
                                                         <MultiDataTrigger.Conditions>
                                                             <Condition Binding="{Binding IsScanning}" Value="True"/>
+                                                            <Condition Binding="{Binding IsRefreshingScan}" Value="False"/>
                                                             <Condition Binding="{Binding Activity.IsRunning}" Value="True"/>
                                                         </MultiDataTrigger.Conditions>
                                                         <Setter Property="Visibility" Value="Visible"/>

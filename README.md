@@ -99,8 +99,13 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    significant digits. Standard mode counts folders as it discovers them; Fast NTFS MFT counts folder records as
    it reads them, and shows no speed while it then resolves folder paths. Hovering over the progress details shows
    what the speed counts.
-   **Cancel scan** discards partial results without changing any files. Use the **This PC** breadcrumb to
-   return to the drives.
+   The **This PC** breadcrumb stops an active scan and returns to the drives, without changing any files.
+   During **Scan again**, the last completed results and Copilot answer stay available, labelled with the
+   scan's date and time. **Stop refreshing** discards only the new scan's partial results and keeps the previous
+   results, folder selection and conversation; a failed refresh keeps them too. Only a completed scan replaces
+   them and can trigger a new automatic summary. When scanning a different drive, the previous drive's results
+   are hidden until the attempt finishes; stopping it returns to This PC, where the previous drive still opens
+   its results.
    Results open as one workspace: the Copilot answer on the left, and the evidence for it (space map, details of
    the selected folder and folder table) on the right. Drag the divider to resize them; both stay visible.
 6. The two-level space map shows each folder as a labelled frame containing its largest subfolders

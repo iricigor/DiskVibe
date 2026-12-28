@@ -34,6 +34,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private ScanProgress? _scanProgress;
     private string? _throughputHint;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
+    private readonly Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>> _scan;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
     private bool _preferFastMode = true;
     private bool _autoSummarize = true;
@@ -116,10 +117,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         get => _showDrives;
         private set { if (_showDrives == value) return; _showDrives = value; Notify(); }
     }
-    public bool CanLeaveResults => !IsScanning;
-    public bool CanViewResults => !IsScanning && _snapshot is { } scan && SelectedDrive is { } drive
+    private bool HasResultsForSelectedDrive => _snapshot is { } scan && SelectedDrive is { } drive
         && string.Equals(drive.Root, scan.Volume.Root, StringComparison.OrdinalIgnoreCase);
-    public string ResultsTitle => (_snapshot?.Volume ?? SelectedDrive)?.DisplayName ?? "Drive";
+    public bool CanViewResults => !IsScanning && HasResultsForSelectedDrive;
+    public bool IsRefreshingScan => IsScanning && HasResultsForSelectedDrive;
+    public bool ShowScanResults => !IsScanning || !HasSnapshot || IsRefreshingScan;
+    public string ScanResultsTime => ShowScanResults && _snapshot is { } scan ? $"Showing scan from {scan.CapturedAt.LocalDateTime:g}." : "";
+    public string BackToDrivesHint => IsScanning ? "Stop scanning and return to all drives" : "Back to all drives";
+    public string ResultsTitle => DisplayVolume?.DisplayName ?? "Drive";
     public string ScanHint => CanCancelAnalysis ? "Starts a new read-only scan. Running Copilot requests are cancelled first."
         : "Read-only scan. No files are opened for content, uploaded during scanning, or modified.";
     /// <summary>Card columns: one per drive, but at least two so a lone drive is not stretched full width.</summary>
@@ -231,10 +236,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public bool HasSnapshot => _snapshot is not null;
     public bool CanGoUp => _currentFolder?.Parent is not null;
     public string CurrentPath => _currentFolder?.Path ?? "Your drive, at a glance";
-    public string MapHint => IsScanning ? "Reading your drive...\nThe space map appears when the scan completes."
-        : _currentFolder is null ? "No results to show.\nScan again, or go back to This PC."
+    public string MapHint => _currentFolder is null
+        ? IsScanning ? "Reading your drive...\nThe space map appears when the scan completes."
+            : "No results to show.\nScan again, or go back to This PC."
         : _currentFolder.RecursiveBytes == 0 ? "No readable file bytes in this folder." : "";
-    private VolumeInfo? DisplayVolume => _snapshot?.Volume ?? SelectedDrive;
+    private VolumeInfo? DisplayVolume => IsScanning ? SelectedDrive : _snapshot?.Volume ?? SelectedDrive;
     public VolumeInfo? ResultsVolume => DisplayVolume;
     public string VolumeSummary => DisplayVolume is { } drive
         ? $"{drive.StateText}  •  {drive.CapacityText}" : "";
@@ -275,7 +281,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>True when the shown answer failed because of Copilot, so its setup help appears with the error.</summary>
     public bool ShowCopilotSetup => AnalysisStatus is CopilotUnavailable or CopilotStopped;
     /// <summary>The scan history and comparison bar on the results page.</summary>
-    public bool ShowHistoryBar => HasSnapshot;
+    public bool ShowHistoryBar => HasSnapshot && ShowScanResults;
     public bool IsComparing => _comparison is not null;
     /// <summary>False while another saved scan is being opened, so its progress takes the summary's place.</summary>
     public bool ShowsComparison => IsComparing && !_loadingComparison;
@@ -310,7 +316,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             if (_selectedDrive == value) return;
             _selectedDrive = value;
-            // Browsing drive cards keeps the latest results; only starting a new scan replaces them.
+            // Browsing drive cards keeps the latest results; only a completed scan replaces them.
             Notify(nameof(SelectedDrive));
             NotifyState();
         }
@@ -319,9 +325,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow() : this(new CopilotAnalysis().AnalyzeAsync) { }
 
     internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
-        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null)
+        ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null,
+        Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>>? scan = null)
     {
         _analyze = analyze;
+        _scan = scan ?? ScanDriveAsync;
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
         _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
         Activity = new DiskActivityMonitor(activitySource ?? (() => new WindowsDiskActivitySource()), () => Drives);
@@ -377,7 +385,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     {
         Notify(nameof(CanCancelAnalysis));
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
-            nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
+            nameof(CanViewResults), nameof(IsRefreshingScan), nameof(ShowScanResults), nameof(ScanResultsTime), nameof(BackToDrivesHint), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
             nameof(CanReview), nameof(ReviewHint), nameof(ExplainHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
         NotifyComparisonState();
     }
@@ -448,16 +456,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private async void Scan_Click(object sender, RoutedEventArgs e) => await StartScanAsync();
 
+    private static async Task<ScanSnapshot> ScanDriveAsync(VolumeInfo selected, bool fast, IProgress<ScanProgress> progress, CancellationToken token)
+    {
+        var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), token);
+        return await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, token);
+    }
+
     internal async Task StartScanAsync()
     {
         if (!CanScan || SelectedDrive is not { } selected) return;
         bool summarizeAfterScan = AutoSummarize, fast = FastMode;
+        string previousStatus = ScanStatus, previousDetail = ScanDetail;
         ScanSnapshot? completed = null;
         string outcome = "Failed";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         _scanCancellation = cts;
         // Claim the scan slot before awaiting anything, so repeated clicks cannot start parallel scans.
         IsScanning = true;
+        Notice = "";
         ShowDrives = false;
         Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
         try
@@ -471,8 +487,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _analysisCancellation?.Cancel();
                 await _analysisTask;
             }
-            ClearSnapshot();
-            ScanStatus = "Reading your drive...";
+            ScanStatus = IsRefreshingScan ? "Refreshing your drive..." : "Reading your drive...";
             ScanDetail = "Reading folder names and sizes only. No files are opened or changed.";
             cts.Token.ThrowIfCancellationRequested();
             var progress = new Progress<ScanProgress>(p =>
@@ -481,14 +496,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 _throughput.Report(p, _throughputClock.Elapsed);
                 ShowScanProgress(p);
             });
-            var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
             StartThroughput(fast);
-            var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
+            var snapshot = await _scan(selected, fast, progress, cts.Token);
             // Counting is over, so the speed is removed while the results are prepared.
             StopThroughput();
             var children = await Task.Run(() => snapshot.Folders.Where(f => f.Parent is not null)
                 .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.OrderByDescending(f => f.RecursiveBytes).ToArray()), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
+            ClearSnapshot();
             PresentSnapshot(snapshot, children);
             completed = snapshot;
             outcome = "Completed";
@@ -496,16 +511,27 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             outcome = "Cancelled";
-            ScanStatus = "Scan cancelled. No files changed.";
-            ScanDetail = "Partial results were discarded. Start a new scan whenever you are ready.";
+            ScanStatus = IsRefreshingScan ? "Refresh stopped. Previous results kept." : previousStatus;
+            ScanDetail = IsRefreshingScan ? "" : previousDetail;
+            if (!IsRefreshingScan) ShowDrives = true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or OverflowException or UnauthorizedAccessException
             or System.Security.SecurityException or PlatformNotSupportedException)
         {
-            ScanStatus = "The drive could not be scanned.";
-            ScanDetail = fast ? "The fast scan did not complete. On This PC, open Scan options and turn off Fast NTFS MFT scan to scan with normal filesystem access; no automatic fallback was performed."
+            string recovery = fast ? "The fast scan did not complete. On This PC, open Scan options and turn off Fast NTFS MFT scan to scan with normal filesystem access; no automatic fallback was performed."
                 : "Reconnect or unlock the drive, check permissions, and retry.";
-            ScanNotice = ex.Message;
+            if (IsRefreshingScan)
+            {
+                ScanStatus = "Refresh failed. Previous results kept.";
+                ScanDetail = $"{ex.Message} {recovery}";
+            }
+            else
+            {
+                Notice = $"Could not scan {selected.DisplayName}: {ex.Message} {recovery}";
+                ScanStatus = previousStatus;
+                ScanDetail = previousDetail;
+                ShowDrives = true;
+            }
         }
         finally
         {
@@ -579,11 +605,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         });
     }
 
-    private void CancelScan_Click(object sender, RoutedEventArgs e)
+    private void StopRefresh_Click(object sender, RoutedEventArgs e) => StopScan();
+
+    private void StopScan()
     {
-        _scanCancellation?.Cancel();
+        if (_scanCancellation is not { IsCancellationRequested: false } cancellation) return;
         StopThroughput();
-        ScanStatus = "Cancelling scan...";
+        ScanStatus = IsRefreshingScan ? "Stopping refresh..." : "Stopping scan...";
+        cancellation.Cancel();
     }
 
     internal void PresentSnapshot(ScanSnapshot snapshot, Dictionary<FolderEntry, FolderEntry[]> children)
@@ -1309,7 +1338,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void Updates_Click(object sender, RoutedEventArgs e) =>
         new UpdatesWindow(!IsScanning && !CanCancelAnalysis && !_loadingComparison) { Owner = this }.ShowDialog();
 
-    private void BackToDrives_Click(object sender, RoutedEventArgs e) { if (CanLeaveResults) ShowDrives = true; }
+    private void BackToDrives_Click(object sender, RoutedEventArgs e)
+    {
+        StopScan();
+        ShowDrives = true;
+    }
 
     private void ActivityReport_Click(object sender, RoutedEventArgs e)
     {

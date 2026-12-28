@@ -356,6 +356,7 @@ public sealed class NativeUiTests
                     RunWithDispatcher(() => VerifyComparisonSummaryAsync(history, performanceSettingsPath));
 
                     RunWithDispatcher(() => VerifyFreeTextQuestionsAsync(snapshot, history, performanceSettingsPath));
+                    RunWithDispatcher(() => VerifyScanCancellationAsync(snapshot, performanceSettingsPath));
 
                     var map = new SpaceMap();
                     var large = new FolderEntry(Path.Combine(directory, "Large"), snapshot.Root);
@@ -417,6 +418,196 @@ public sealed class NativeUiTests
         {
             Directory.Delete(directory, recursive: true);
             if (Directory.Exists(historyFolder)) Directory.Delete(historyFolder, recursive: true);
+        }
+    }
+
+    private static async Task VerifyScanCancellationAsync(ScanSnapshot snapshot, string settingsPath)
+    {
+        var sent = new List<AnalysisPayload>();
+        var history = new ScanHistoryStore(Path.Combine(Path.GetDirectoryName(settingsPath)!, "scan-cancellation"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<ScanSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<ScanProgress>? progress = null;
+        CancellationToken scanToken = default;
+        Task running = Task.CompletedTask;
+        var mainVolume = snapshot.Volume;
+        var main = new MainWindow((payload, _, _) =>
+        {
+            sent.Add(payload);
+            return Task.FromResult("Previous answer.\n\n## Follow-up questions\n\n- Which folders should I review?");
+        }, refreshDrives: false, history: history, activitySource: () => new DiskActivityTests.FakeSource(DiskActivityTests.Sample()),
+            performanceSettingsPath: settingsPath, scan: (volume, _, reports, token) =>
+            {
+                Assert.Equal(mainVolume.Root, volume.Root);
+                progress = reports;
+                scanToken = token;
+                reports.Report(new(42, 100, 1024, 0, 0, TimeSpan.FromSeconds(2)));
+                entered.TrySetResult();
+                return completion.Task.WaitAsync(token);
+            });
+        main.SelectedDrive = mainVolume;
+        var back = (Button)main.FindName("BackToDrivesButton");
+        var stop = (Button)main.FindName("StopRefreshButton");
+        var workspace = (Grid)main.FindName("ScanResultsWorkspace");
+        async Task AttemptAsync(Action duringScan)
+        {
+            entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            running = main.StartScanAsync();
+            await entered.Task;
+            PumpMessages();
+            Assert.True(main.IsScanning);
+            Assert.False(main.ShowDrives);
+            Assert.False(main.CanAnalyze);
+            Assert.True(back.IsEnabled);
+            duringScan();
+            await running;
+            PumpMessages();
+            Assert.False(main.IsScanning);
+            Assert.True(main.CanChooseDrive);
+        }
+        void Back()
+        {
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(main.ShowDrives);
+            Assert.True(scanToken.IsCancellationRequested);
+        }
+        try
+        {
+            await AttemptAsync(() =>
+            {
+                Assert.Equal(Visibility.Collapsed, stop.Visibility);
+                Assert.DoesNotContain(VisualDescendants(main).OfType<Button>(), b => Equals(b.Content, "Cancel scan"));
+                Assert.Contains("Stop scanning", back.ToolTip.ToString());
+                Back();
+            });
+            Assert.True(main.ShowDrives);
+            Assert.False(main.HasSnapshot);
+            Assert.Empty(sent);
+            Assert.Empty(history.List());
+
+            await AttemptAsync(() => completion.SetException(new IOException("Drive disconnected.")));
+            Assert.True(main.ShowDrives);
+            Assert.Contains("Drive disconnected", main.Notice);
+            Assert.False(main.HasSnapshot);
+
+            var previous = snapshot with { ErrorCount = 1 };
+            main.PresentSnapshot(previous, previous.Folders.Where(f => f.Parent is not null)
+                .GroupBy(f => f.Parent!).ToDictionary(g => g.Key, g => g.ToArray()));
+            await main.RememberScanAsync(previous);
+            await main.SummarizeCompletedScanAsync(previous, true);
+            await main.InsightsTask;
+            main.OpenDrive(mainVolume);
+            PumpMessages();
+            main.Search = main.Rows[0].Name;
+            PumpMessages();
+            main.SelectedRow = main.Rows[0];
+            main.QuestionText = "An unsent question";
+            PumpMessages();
+            var rows = main.Rows;
+            var selected = main.SelectedRow;
+            var tiles = ((SpaceMap)main.FindName("Map")).Tiles;
+            var saved = main.SavedScan;
+            string answer = main.AnalysisText, scope = main.AnswerScope, status = main.AnalysisStatus;
+            string caption = main.AnalysisCaption, warning = main.ScanNotice, search = main.Search;
+            var suggestions = main.FollowUps.ToArray();
+            int sentBeforeRefresh = sent.Count;
+            void AssertPreviousResults()
+            {
+                Assert.Same(rows, main.Rows);
+                Assert.Same(selected, main.SelectedRow);
+                Assert.Same(tiles, ((SpaceMap)main.FindName("Map")).Tiles);
+                Assert.Same(saved, main.SavedScan);
+                Assert.Equal((answer, scope, status, caption), (main.AnalysisText, main.AnswerScope, main.AnalysisStatus, main.AnalysisCaption));
+                Assert.Equal(suggestions, main.FollowUps);
+                Assert.Equal("An unsent question", main.QuestionText);
+                Assert.Equal(search, main.Search);
+                Assert.Equal(warning, main.ScanNotice);
+                Assert.Equal(sentBeforeRefresh, sent.Count);
+                Assert.Single(history.List());
+                Assert.Contains(previous.CapturedAt.LocalDateTime.ToString("g"), main.ScanResultsTime);
+                Assert.Equal(main.ScanResultsTime, ((TextBlock)main.FindName("ScanResultsTimeText")).Text);
+            }
+            await AttemptAsync(() =>
+            {
+                Assert.True(main.IsRefreshingScan);
+                Assert.Equal(Visibility.Visible, stop.Visibility);
+                Assert.Equal(Visibility.Visible, workspace.Visibility);
+                Assert.Equal("", main.MapHint);
+                AssertPreviousResults();
+                stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.True(scanToken.IsCancellationRequested);
+            });
+            Assert.False(main.ShowDrives);
+            Assert.Contains("Previous results kept", main.ScanStatus);
+            Assert.Equal(Visibility.Collapsed, stop.Visibility);
+            Assert.True(main.CanAskQuestion);
+            AssertPreviousResults();
+            progress!.Report(new(1000, 10000, 102400, 0, 0, TimeSpan.FromSeconds(10)));
+            PumpMessages();
+            Assert.Contains("Previous results kept", main.ScanStatus);
+            Assert.Equal("", main.ScanDetail);
+
+            await AttemptAsync(Back);
+            AssertPreviousResults();
+            main.OpenDrive(mainVolume);
+            Assert.False(main.ShowDrives);
+            AssertPreviousResults();
+
+            await AttemptAsync(() =>
+            {
+                completion.SetResult(snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(1) });
+                Back();
+            });
+            AssertPreviousResults();
+            main.OpenDrive(mainVolume);
+
+            await AttemptAsync(() => completion.SetException(new IOException("Refresh disconnected.")));
+            Assert.False(main.ShowDrives);
+            Assert.Contains("Refresh failed", main.ScanStatus);
+            Assert.Contains("Refresh disconnected", main.ScanDetail);
+            AssertPreviousResults();
+
+            var other = mainVolume with { Root = mainVolume.Root.StartsWith("Q", StringComparison.OrdinalIgnoreCase) ? @"P:\" : @"Q:\" };
+            main.SelectedDrive = mainVolume = other;
+            await AttemptAsync(() =>
+            {
+                Assert.False(main.IsRefreshingScan);
+                Assert.Equal(other.DisplayName, main.ResultsTitle);
+                Assert.Equal(Visibility.Collapsed, stop.Visibility);
+                Assert.Equal(Visibility.Collapsed, workspace.Visibility);
+                Assert.False(main.ShowHistoryBar);
+                Back();
+            });
+            main.SelectedDrive = mainVolume = snapshot.Volume;
+            main.OpenDrive(mainVolume);
+            Assert.False(main.ShowDrives);
+            AssertPreviousResults();
+
+            await main.AskFollowUpAsync(main.FollowUps[0]);
+            Assert.Equal(sentBeforeRefresh + 1, sent.Count);
+            Assert.Equal(sent[0].SnapshotJson, sent[^1].SnapshotJson);
+            Assert.Contains("EARLIER ANSWER", sent[^1].Prompt);
+
+            var refreshed = snapshot with { CapturedAt = snapshot.CapturedAt.AddMinutes(5) };
+            await AttemptAsync(() => completion.SetResult(refreshed));
+            await main.InsightsTask;
+            Assert.False(main.ShowDrives);
+            Assert.True(main.CanAnalyze);
+            Assert.Contains("Scan complete", main.ScanStatus);
+            Assert.Equal("", main.ScanNotice);
+            Assert.Equal("", main.Search);
+            Assert.Equal("", main.QuestionText);
+            Assert.Null(main.SelectedRow);
+            Assert.NotSame(saved, main.SavedScan);
+            Assert.Equal(2, history.List().Count);
+            Assert.True(sent.Count > sentBeforeRefresh + 1);
+            Assert.Contains(refreshed.CapturedAt.LocalDateTime.ToString("g"), main.ScanResultsTime);
+        }
+        finally
+        {
+            main.Close();
+            await running;
         }
     }
 
