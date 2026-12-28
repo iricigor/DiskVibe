@@ -43,6 +43,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private double? _scanEstimatedPercent;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private readonly Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>> _scan;
+    private readonly Action<string> _openFolder;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
     private bool _preferFastMode = true;
     private bool _autoSummarize = true;
@@ -290,7 +291,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         }
     }
     /// <summary>The folder described above the table: the selected row, or the open folder when no row is selected.</summary>
-    public FolderRow? Selection => SelectedRow ?? (_currentFolder is { } folder ? new FolderRow(folder, OtherBrush) : null);
+    public FolderRow? Selection => SelectedRow ?? (_currentFolder is { } folder
+        ? new FolderRow(folder, OtherBrush) { ScannedBytes = _snapshot?.Root.RecursiveBytes ?? 0 } : null);
     public string AnalysisText { get => _analysisText; private set { _analysisText = value; Notify(); } }
     public string AnalysisStatus { get => _analysisStatus; private set { _analysisStatus = value; Notify(); Notify(nameof(ShowCopilotSetup)); } }
     /// <summary>True when the shown answer failed because of Copilot, so its setup help appears with the error.</summary>
@@ -342,6 +344,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     internal MainWindow(Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> analyze, bool refreshDrives = true,
         ScanHistoryStore? history = null, Func<IDiskActivitySource>? activitySource = null, string? performanceSettingsPath = null,
         Func<VolumeInfo, bool, IProgress<ScanProgress>, CancellationToken, Task<ScanSnapshot>>? scan = null,
+        Action<string>? openFolder = null,
         Func<VolumeInfo, VolumeInfo>? readDriveSpace = null)
     {
         _analyze = analyze;
@@ -350,6 +353,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         {
             var drive = new DriveInfo(volume.Root);
             return volume with { TotalBytes = drive.TotalSize, FreeBytes = drive.TotalFreeSpace };
+        });
+        _openFolder = openFolder ?? (path =>
+        {
+            using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, Verb = "open" });
         });
         _history = history ?? new ScanHistoryStore(ScanHistoryStore.DefaultLocation);
         _performanceSettingsPath = performanceSettingsPath ?? PerformanceSettings.DefaultPath;
@@ -990,11 +997,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (_comparison is not null) UpdateHistoryText();
         var children = _children.GetValueOrDefault(folder) ?? [];
         var tiles = children.Take(119).Select((child, i) => new MapTile(child.Name, child.RecursiveBytes, ColorFor(i), child)
-            { Children = NestedTiles(child, i) }).ToList();
+            { Children = NestedTiles(child, i, folder.RecursiveBytes), HasSingleHugeFile = IsSingleHugeFile(child) }).ToList();
         if (children.Length > 119)
             tiles.Add(new("Other folders (see table)", children.Skip(119).Sum(c => c.RecursiveBytes), OtherBrush, null) { Grouped = children[119..] });
         if (folder.DirectBytes > 0)
-            tiles.Add(new("Files in this folder", folder.DirectBytes, FilesBrush, null));
+            tiles.Add(new(IsSingleHugeFile(folder) ? FolderRow.HugeFileLabel : "Files in this folder", folder.DirectBytes, FilesBrush, null));
         Map.SetTiles(tiles);
         NotifyState();
     }
@@ -1018,15 +1025,55 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Map.BringIntoView();
     }
 
-    /// <summary>The second map level: a folder's largest subfolders plus its direct files, partitioning its recursive bytes.</summary>
-    private IReadOnlyList<MapTile> NestedTiles(FolderEntry folder, int paletteIndex)
+    /// <summary>Partitions a folder's bytes. Only a second-level folder exceeding half the map gets one more level.</summary>
+    private IReadOnlyList<MapTile> NestedTiles(FolderEntry folder, int paletteIndex, long mapBytes, bool allowExpansion = true)
     {
         var children = _children.GetValueOrDefault(folder) ?? [];
         if (children.Length == 0) return [];
-        var tiles = children.Take(40).Select((child, i) => new MapTile(child.Name, child.RecursiveBytes, ShadeFor(paletteIndex, i), child)).ToList();
-        if (children.Length > 40) tiles.Add(new("Other folders", children.Skip(40).Sum(c => c.RecursiveBytes), OtherBrush, null));
-        if (folder.DirectBytes > 0) tiles.Add(new("Files", folder.DirectBytes, FilesBrush, null));
+        var tiles = children.Take(40).Select((child, i) => new MapTile(child.Name, child.RecursiveBytes, ShadeFor(paletteIndex, i), child)
+        {
+            Children = allowExpansion && mapBytes > 0 && child.RecursiveBytes > mapBytes / 2
+                ? NestedTiles(child, paletteIndex, mapBytes, allowExpansion: false) : [],
+            HasSingleHugeFile = IsSingleHugeFile(child)
+        }).ToList();
+        if (children.Length > 40)
+            tiles.Add(new("Other folders", children.Skip(40).Sum(c => c.RecursiveBytes), OtherBrush, null) { Grouped = children[40..] });
+        if (folder.DirectBytes > 0) tiles.Add(new(IsSingleHugeFile(folder) ? FolderRow.HugeFileLabel : "Files", folder.DirectBytes, FilesBrush, null));
         return tiles;
+    }
+
+    private bool IsSingleHugeFile(FolderEntry folder) => _snapshot is { } scan && folder.IsSingleHugeFileFolder(scan.Root.RecursiveBytes);
+
+    private void FolderActions_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = FolderActionsButton.ContextMenu;
+        menu.PlacementTarget = FolderActionsButton;
+        menu.IsOpen = true;
+    }
+
+    private void OpenInExplorer_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selection is not { IsMissing: false } row) return;
+        if (!Directory.Exists(row.Path))
+        {
+            Notice = $"The folder is no longer available or cannot be accessed: {row.Path}";
+            return;
+        }
+        try { _openFolder(row.Path); }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            Notice = $"The folder could not be opened: {ex.Message}";
+        }
+    }
+
+    private void CopyFolderPath_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selection is not { } row) return;
+        try { Clipboard.SetText(row.Path); }
+        catch (ExternalException ex)
+        {
+            Notice = $"The folder path could not be copied because the clipboard is in use: {ex.Message}";
+        }
     }
 
     private static readonly double[] ShadeFactors = [1.0, 0.9, 1.07, 0.95, 1.03, 0.86];
@@ -1101,7 +1148,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         // Direct-file bytes are intentionally not fabricated as a navigable folder row.
 
         void Add(FolderEntry folder, Brush color, FolderChange? change) => rows.Add(new(folder, color)
-            { Change = change, IsLargeChange = change?.Significance >= _comparisonSummary?.MeaningfulBytes });
+            { Change = change, IsLargeChange = change?.Significance >= _comparisonSummary?.MeaningfulBytes,
+                ScannedBytes = _snapshot?.Root.RecursiveBytes ?? 0 });
     }
 
     private void Root_Click(object sender, RoutedEventArgs e) { if (_snapshot is { } scan) Navigate(scan.Root); }
@@ -1661,6 +1709,12 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
 public sealed record FolderRow(FolderEntry Folder, Brush Color)
 {
+    public const string HugeFileLabel = "One huge file";
+    public const string HugeFileHint = "This folder directly contains exactly one file, with no files in its subfolders. "
+        + "The file is at least 32 MiB and either at least 256 MiB or at least 5% of all data found by this scan. "
+        + "This label does not change while browsing. No file name or contents were collected.";
+    public long ScannedBytes { get; init; }
+    public bool HasSingleHugeFile => !IsMissing && Folder.IsSingleHugeFileFolder(ScannedBytes);
     public string GitLabel => Folder.Git?.Label ?? "";
     public string GitDescription => Folder.Git?.Description ?? "";
     public bool HasGit => Folder.Git is not null;

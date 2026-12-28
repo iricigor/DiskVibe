@@ -96,6 +96,7 @@ public static class ComparisonPayloadBuilder
                 path = mask(change.Path), before = change.BeforeText(invariant), after = change.AfterText(invariant),
                 change = change.ChangeText(invariant), status = change.StatusText, incomplete = change.Incomplete,
                 git = currentFolders.TryGetValue(change.Path, out var folder) ? AnalysisPayloadBuilder.GitBlock(folder, mask) : null,
+                cleanup = folder is null ? null : AnalysisPayloadBuilder.CleanupBlock(folder, current.Volume.Root),
                 includedIn = changes.Where(parent => AnalysisPayloadBuilder.IsDescendant(parent.Path, change.Path))
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })

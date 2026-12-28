@@ -72,6 +72,12 @@ public sealed class FolderEntry(string path, FolderEntry? parent)
     public bool ListingIncomplete { get; internal set; }
     internal bool GitCandidate { get; set; }
     public GitRepositoryInfo? Git { get; internal set; }
+
+    /// <summary>One directly contained file, at least 32 MiB, and either 256 MiB or 5% of the whole scan.</summary>
+    public bool IsSingleHugeFileFolder(long scannedBytes) => scannedBytes > 0 && !Incomplete
+        && FileCount == 1 && DirectFileCount == 1 && RecursiveBytes == DirectBytes
+        && DirectBytes >= 32L * 1024 * 1024
+        && (DirectBytes >= 256L * 1024 * 1024 || DirectBytes >= scannedBytes * 0.05m);
 }
 
 public enum GitRemoteStatus { Configured, None, Unchecked }

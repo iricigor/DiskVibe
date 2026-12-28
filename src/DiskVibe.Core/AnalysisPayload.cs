@@ -93,6 +93,22 @@ public static partial class AnalysisPayloadBuilder
         Local commits, branches, stashes and uncommitted or untracked files may be irreplaceable even with a remote.
         Shared Git storage repeats across repositories; count a commonDirectory only once and never add it to its containing folder.
         Missing Git storage sizes are unknown, not zero. Git checks read repository metadata, not project file contents, and never contact remotes.
+        """ + "\n" + ManualCleanupGuidance;
+
+    internal const string ManualCleanupGuidance = """
+        Prefer prepared cleanup.safeStep and cleanup.checkFirst when a listed folder has them; cleanup is a name/location
+        heuristic, not verified contents. Use only advice relevant to the question and supplied folders, not a generic checklist.
+        Generated project outputs are usually regenerable only if source, assets, build tools and dependencies remain available.
+        Prefer a trusted project's IDE Clean action; a bin, obj, build or dist name alone does not establish a build output.
+        Never treat ignored or untracked Git files as automatically disposable; preserve source, local configuration and unique releases.
+        Package caches and installed dependencies are different; clearing either may require downloads, private-feed access and a slower next build.
+        Do not recommend routine cache clearing as a performance fix. Browser cleanup should target cached files, not passwords or cookies.
+        For synced OneDrive files, confirm sync and online access, then use Free up space, not Delete; online-only files need internet.
+        For Docker, review unused images in Docker Desktop; preserve volumes and databases. For VMs or WSL, back up needed guest data
+        and use the owning tool; removing guest files may not shrink the host virtual disk.
+        Review Downloads and Recycle Bin individually. Use Windows Storage settings for system cleanup; removing Windows.old ends rollback.
+        Storage Sense works on the system drive; for other drives use Storage used on other drives.
+        Scans do not establish file age, last use, rebuildability, cloud sync, backups or allocated space. Never claim these were checked.
         """;
 
     public const string FollowUpGuidance = """
@@ -176,6 +192,7 @@ public static partial class AnalysisPayloadBuilder
             {
                 path = mask(f.Path), recursiveSize = Size(f.RecursiveBytes), directSize = Size(f.DirectBytes),
                 fileCount = f.FileCount, incomplete = f.Incomplete, git = GitBlock(f, mask),
+                cleanup = CleanupBlock(f, snapshot.Volume.Root),
                 includedIn = entries.Where(parent => IsDescendant(parent.Path, f.Path))
                     .OrderByDescending(parent => parent.Path.Length).Select(parent => mask(parent.Path)).FirstOrDefault()
             })
@@ -191,6 +208,12 @@ public static partial class AnalysisPayloadBuilder
         storageIncomplete = git.StorageIncomplete, sharedStorage = git.SharedStorage,
         backupVerified = false
     };
+
+    internal static object? CleanupBlock(FolderEntry folder, string volumeRoot) =>
+        CleanupLocations.Match(folder, volumeRoot) is not { } category ? null : new
+        {
+            category = category.Name, whatItIs = category.WhatItIs, safeStep = category.SafeStep, checkFirst = category.CheckFirst
+        };
 
     private static object DriveBlock(ScanSnapshot snapshot, Func<string, string> mask)
     {

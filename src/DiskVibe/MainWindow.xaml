@@ -636,10 +636,14 @@
                                     Visibility="{Binding DataContext.HasSnapshot, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource VisibleWhenTrue}}">
                                 <StackPanel>
                                     <Grid>
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                         <StackPanel>
                                             <DockPanel>
                                                 <TextBlock DockPanel.Dock="Right" Text="{Binding RecursiveLabel}" FontSize="15" FontWeight="SemiBold" Margin="16,0,0,0"/>
+                                                <TextBlock x:Name="SingleHugeFileLabel" DockPanel.Dock="Right" Text="{x:Static local:FolderRow.HugeFileLabel}" FontSize="11"
+                                                           Foreground="{DynamicResource LinkBrush}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                                           ToolTip="{x:Static local:FolderRow.HugeFileHint}"
+                                                           Visibility="{Binding HasSingleHugeFile, Converter={StaticResource VisibleWhenTrue}}"/>
                                                 <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
                                             </DockPanel>
                                             <DockPanel Margin="0,2,0,0">
@@ -668,6 +672,26 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Button.Style>
+                                        </Button>
+                                        <Button Grid.Column="2" x:Name="FolderActionsButton" Style="{StaticResource BreadcrumbButton}" Padding="6,5" Margin="4,0,-6,0"
+                                                Click="FolderActions_Click" VerticalAlignment="Center" AutomationProperties.Name="Folder actions"
+                                                ToolTip="Open in File Explorer or copy folder path">
+                                            <Button.ContextMenu>
+                                                <ContextMenu Style="{StaticResource DropDownMenu}" Placement="Bottom"
+                                                             DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                    <MenuItem Header="Open in File Explorer" Click="OpenInExplorer_Click">
+                                                        <MenuItem.Style>
+                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMissing}" Value="True"><Setter Property="IsEnabled" Value="False"/></DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </MenuItem.Style>
+                                                    </MenuItem>
+                                                    <MenuItem Header="Copy folder path" Click="CopyFolderPath_Click"/>
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <TextBlock Text="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="14"/>
                                         </Button>
                                     </Grid>
                                     <TextBlock Text="{Binding Caution}" FontSize="12" Foreground="{DynamicResource NoticeForegroundBrush}" TextWrapping="Wrap" Margin="0,4,0,0">
@@ -708,12 +732,20 @@
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                     <Border Width="8" Height="8" CornerRadius="2" Background="{Binding Color}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                                                     <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis"/>
-                                                    <Border Grid.Column="2" CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
-                                                            Background="{Binding GitBackground}" ToolTip="{Binding GitDescription}"
-                                                            Visibility="{Binding HasGit, Converter={StaticResource VisibleWhenTrue}}">
-                                                        <TextBlock Text="{Binding GitLabel}" Foreground="{Binding GitForeground}" FontSize="11"
-                                                                   AutomationProperties.HelpText="{Binding GitDescription}"/>
-                                                    </Border>
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal">
+                                                        <Border CornerRadius="4" Padding="5,1" Margin="6,0,0,0" Background="{DynamicResource SurfaceBrush}"
+                                                                ToolTip="{x:Static local:FolderRow.HugeFileHint}"
+                                                                Visibility="{Binding HasSingleHugeFile, Converter={StaticResource VisibleWhenTrue}}">
+                                                            <TextBlock Text="{x:Static local:FolderRow.HugeFileLabel}" Foreground="{DynamicResource LinkBrush}" FontSize="11"
+                                                                       AutomationProperties.HelpText="{x:Static local:FolderRow.HugeFileHint}"/>
+                                                        </Border>
+                                                        <Border CornerRadius="4" Padding="5,1" Margin="6,0,0,0"
+                                                                Background="{Binding GitBackground}" ToolTip="{Binding GitDescription}"
+                                                                Visibility="{Binding HasGit, Converter={StaticResource VisibleWhenTrue}}">
+                                                            <TextBlock Text="{Binding GitLabel}" Foreground="{Binding GitForeground}" FontSize="11"
+                                                                       AutomationProperties.HelpText="{Binding GitDescription}"/>
+                                                        </Border>
+                                                    </StackPanel>
                                                 </Grid>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>

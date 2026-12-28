@@ -111,7 +111,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    Results open as one workspace: the Copilot answer on the left, and the evidence for it (space map, details of
    the selected folder and folder table) on the right. Drag the divider to resize them; both stay visible.
 6. The two-level space map shows each folder as a labelled frame containing its largest subfolders
-   (up to 40, plus aggregated remainders and direct files). Click a subfolder to open it directly, or a
+   (up to 40, plus aggregated remainders and direct files). When a second-level folder holds more than
+   50% of the entire currently displayed map, it also shows its largest subfolders inside, stopping at
+   the third level. Click a subfolder to open it directly, or a
    frame's header to open that folder. Double-click a row in the compact folder table to drill down. The table
    supports numeric column sorting and name filtering. Enter opens a selected row; Backspace goes up.
    **Up** and **Root** navigate without rescanning. The map always represents the full
@@ -120,6 +122,15 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    its path, total size, share of the folder that contains it, and a warning when parts of it could not be read.
    The folder selected in the table is outlined on the map; one of the many small folders that the map combines
    outlines their shared tile. **Explain this folder** on the card asks Copilot about that folder (see step 9).
+   The **Folder actions** (`...`) button beside it opens the selected or current folder in **File Explorer**
+   (the default folder viewer) or copies its full path. Missing folders in a comparison can have their paths
+   copied, but cannot be opened.
+   Folders directly containing exactly one file, with no other files in their subfolders, get a **One huge file**
+   label in the map, table and folder card when the file is **at least 32 MiB AND (at least 256 MiB OR at least 5%
+   of all data found by the scan)**. This uses the whole scan, not the current map or drive capacity, so drilling
+   down does not turn ordinary files into huge ones. Incomplete folders are not labelled this way.
+   Opening such a folder labels its direct-file tile **One huge file** too. This uses existing file counts and
+   byte totals; individual file names and contents are not collected.
    The table shows two columns, **Folder** and **Total size** (including subfolders). **Details** adds **Direct**
    size and **Files** columns, direct-file and file counts on the card, and the scan's accounting: method, folders,
    files, skipped reparse records, excluded hard-link aliases and errors.
@@ -192,20 +203,23 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    Every answer is read-only advice; DiskVibe never deletes or changes files.
    Listed repositories also include prepared Git remote status, metadata paths and measured storage sizes in
    the approved AI payload, with profile masking applied. Remote names, URLs and verification errors are not shared.
-   **What can I review to free space?** includes repository storage reviews, not a claim that Git history is disposable.
+   **What can I review to free space?** prefers specific cleanup candidates inside a repository to a whole-repository
+   storage review; it never counts both. Repositories without nonempty matched candidates remain storage reviews,
+   not a claim that Git history is disposable.
    Prompts prohibit deleting `.git` or pruning history and distinguish shared storage and unknown sizes.
 
    | Choice | Examines | Limits |
    | --- | --- | --- |
    | **Where did my space go?** (default) | Largest folders: the 100 largest folders by recursive size, for the main takeaway and what to do next. | Nested folders overlap and are never added together; individual files are not listed. |
    | **How is my space divided?** | Space distribution: how the scan divides into its top-level folders and the main subfolders of the six largest, as shares of the measured total. | Up to 40 top-level folders and 10 subfolders each; smaller and empty ones are grouped. Logical sizes can differ from the drive's used space. |
-   | **What can I review to free space?** | Cleanup opportunities: the largest folders in well-known cache, temporary, log, download, package-cache and virtual-disk locations, plus Git repository storage reviews, each with a safe manual step. | Cleanup locations are matched by name and location; Git status is checked locally, not against the remote. Contents, ages and backups are not verified, so nothing is confirmed safe to delete. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations (such as Windows Update downloads) are matched. |
+   | **What can I review to free space?** | Cleanup opportunities: caches, temporary files, logs, downloads, developer build outputs, OneDrive local copies and virtual disks, plus Git repository storage reviews, each with a manual step and checks. | Cleanup locations are matched by name and location; possible `bin`, `obj`, `build` and `dist` outputs require a locally verified Git ancestor, not a remote or a backup. Contents, ages and rebuildability are not verified. In Windows, Program Files, installer stores and recovery areas only specific Windows-managed cleanup locations are matched. Git metadata is excluded from cleanup matching. |
    | **Explain this folder** | Selected folder: how the subfolders and files of the folder you select or open divide it, and its largest nested folders. | Needs a folder below the scan root; choosing it generates an answer when automatic sharing is enabled, otherwise the message is reviewed first. A new scan has no chosen folder yet, so its automatic summary answers **Where did my space go?** |
 
    Some analyses are not offered because they need data the scanner does not capture, and DiskVibe does not
    guess them from folder sizes: **Largest files** (individual file names and sizes), **File types** (file
    extensions), **Old files** (modification and access times) and **Duplicate files** (sizes and content
    hashes, which would require reading file contents).
+
 10. Every completed scan is saved on this PC (see [Scan history](#scan-history)), and the bar above the map
     names the previous scan of the same drive. Select **Compare with previous**, or choose any saved scan of the drive in
     **Scan history…**, to see what grew since then. The bar answers first, such as *Docker grew the most: +12.4 GiB since
@@ -231,6 +245,28 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
     **Scan history** on This PC lists, deletes and stops saving scans. In the comparison picker, other drives/scopes
     and the open results are grayed out and cannot be compared, but can still be deleted. Reopening the same comparison
     reuses its in-memory result until a new scan is presented or its saved baseline is deleted.
+
+### Practical manual cleanup guidance
+
+The deterministic cleanup catalog supplies both a manual step and **Check first** conditions. The same
+catalog annotates folders already included in the largest-folder, distribution, selected-folder and
+comparison payloads, so those AI answers use the same guidance without sharing more folders.
+Follow-ups keep the exact approved snapshot. Shared prompts also apply these principles to general disk
+questions; answers remain advice, never executed actions or shell commands.
+
+| What to review | Suggested manual action and important limits | Official guidance |
+| --- | --- | --- |
+| Generated project outputs | In a trusted project, prefer the IDE's Clean action (Visual Studio: **Build > Clean Solution**). Outputs can usually be rebuilt when source, assets, tools and dependencies remain available. A folder name or Git ignore rule is not proof; preserve unique releases, local configuration and source. DiskVibe does not know which projects are old or unused. | [Visual Studio clean](https://learn.microsoft.com/en-us/visualstudio/ide/building-and-cleaning-projects-and-solutions-in-visual-studio), [.NET build outputs](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-clean), [Git clean cautions](https://git-scm.com/docs/git-clean) |
+| NuGet packages and caches | Use Visual Studio's **NuGet Package Manager > Package Manager Settings > General > Clear NuGet local resources**. This affects shared caches, not just the selected folder. Stop builds first and confirm exact packages and private feeds remain accessible; restores download them again. | [NuGet local resources](https://learn.microsoft.com/en-us/nuget/consume-packages/managing-the-global-packages-and-cache-folders) |
+| npm cache and project dependencies | Prefer the tool's cache verification/cleanup controls when space is needed. npm's download cache is self-healing; routine clearing is not a performance fix. Installed dependencies are separate, and restoring them needs manifests, lockfiles and available packages. | [npm cache](https://docs.npmjs.com/cli/v11/commands/npm-cache/) |
+| Temporary files, Downloads, Recycle Bin and Windows.old | Review Windows **Storage > Temporary files** selections. Inspect personal files before removal; deleting the previous Windows installation ends rollback. Storage Sense applies to the system drive; use **Storage used on other drives** elsewhere. | [Windows Storage Sense](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/manage-drive-space-with-storage-sense) |
+| OneDrive local copies | After checking sync completed and the online copy is accessible, choose **Free up space**, not Delete. Online-only files need internet; deleting synced files also deletes cloud copies. Folder totals do not establish local allocation or savings. Only conventional profile-level OneDrive locations are matched. | [OneDrive Files On-Demand](https://support.microsoft.com/en-us/onedrive/save-disk-space-with-onedrive-files-on-demand-for-windows) |
+| Docker, WSL and VM storage | Start with unused images in Docker Desktop or review VMs in their owning tool. Back up needed guest files and databases; unused volumes are not necessarily disposable. Never delete virtual disk files directly or promise that guest deletion shrinks the host disk. | [Docker Images view](https://docs.docker.com/desktop/use-desktop/images/), [Docker object and volume cleanup cautions](https://docs.docker.com/engine/manage-resources/pruning/) |
+
+Build-output matching excludes system/installer areas, Git metadata and folders inside already recognized
+dependency/cache locations. No contents, timestamps, cloud status or remote backups are inspected.
+Matched sizes describe data to review, not a reclaimable-space estimate. Research sources above were
+reviewed on December 28, 2026; the app does not fetch them or send data to them at runtime.
 
 ### Disk activity monitor
 
