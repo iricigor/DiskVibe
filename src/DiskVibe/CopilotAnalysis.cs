@@ -93,8 +93,7 @@ public sealed class CopilotAnalysis
             Mode = CopilotClientMode.Empty,
             ClientInfo = new() { ApplicationName = "DiskVibe" },
             GitHub = new() { UseLoggedInUser = true },
-            Runtime = RuntimeConnection.ForSpawnedStdio(cli, environment: BuildEnvironment(), workingDirectory: workingDirectory,
-                baseDirectory: Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot"))
+            Runtime = CopilotProcess.CreateConnection(cli, BuildEnvironment(), workingDirectory)
         });
     }
 
