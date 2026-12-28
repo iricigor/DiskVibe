@@ -220,6 +220,15 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
 
 ### Disk activity monitor
 
+While a scan runs, its header names the method. **Standard scan (slower)** visits folders individually and explains
+why the fast NTFS path is unavailable (for example ReFS, missing administrator access, or Fast mode turned off).
+After 10 seconds the header says the scan is taking longer, with relevant live activity when monitoring is enabled;
+elapsed time alone does not establish a bottleneck. Standard directory enumeration shows **about N% of used space**:
+logical file sizes found divided by capacity minus free space, measured at scan start. This is approximate coverage,
+not time remaining or physical bytes read. Compression, sparse files, repeated hard links, inaccessible areas and
+filesystem metadata can make the totals differ. The estimate is capped at 99% while running; unknown or zero used
+space and later phases (such as Git checks) keep an indeterminate bar.
+
 **Monitor performance** is an optional on/off switch, initially off. Its choice is saved locally and monitoring
 starts automatically on the next launch when enabled. While it is on, DiskVibe reads the local Windows
 PhysicalDisk performance counters once per second (the source Performance Monitor uses; no administrator
@@ -246,7 +255,11 @@ DiskVibe does not use.
 
 Monitoring stays available during a scan: the results page has its own **Monitor performance** switch under
 **Details**, and the live panel takes the place of the still-empty space map. During a scan only the physical disk
-holding that drive is shown; unidentified, network and optical drives show an explanation instead of unrelated disks. Samples taken during a scan are shaded.
+holding that drive is shown, together with any backing disks Windows identifies for a local VHD/VHDX.
+Backing rows are labelled and show their own performance. These include other activity; never add virtual and backing
+disk values together. Failed lookups are explained, not replaced with guesses from busy disks. A guest VM's host disk
+may not be visible on this PC. Unidentified, network and optical drives show an explanation instead of unrelated disks.
+Samples taken during a scan are shaded.
 When the scan completes, is cancelled or fails, DiskVibe keeps an **activity report** for it in memory
 (it is not saved to scan history): drive,
 scan method, outcome, duration, the average and peak of each metric for every disk, and DiskVibe's I/O during the

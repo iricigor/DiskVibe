@@ -33,6 +33,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private readonly DispatcherTimer _throughputTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private ScanProgress? _scanProgress;
     private string? _throughputHint;
+    private VolumeInfo? _scanningVolume;
+    private bool _scanningFast;
+    private string _scanExplanation = "";
+    private double? _scanEstimatedPercent;
     private readonly Func<AnalysisPayload, IProgress<string>, CancellationToken, Task<string>> _analyze;
     private bool _isScanning, _isAnalyzing, _isRefreshing;
     private bool _preferFastMode = true;
@@ -242,6 +246,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public string ScanDetail { get => _scanDetail; private set { _scanDetail = value; Notify(); Notify(nameof(ScanDetailToolTip)); } }
     /// <summary>The full progress line, plus what the live speed counts while a scan runs.</summary>
     public string ScanDetailToolTip => _throughputHint is null ? ScanDetail : $"{ScanDetail}\n\n{_throughputHint}";
+    public string ScanExplanation { get => _scanExplanation; private set { _scanExplanation = value; Notify(); } }
+    public double ScanEstimatedPercent => _scanEstimatedPercent ?? 0;
+    public bool ScanProgressIndeterminate => _scanEstimatedPercent is null;
     public string Notice { get => _notice; private set { _notice = value; Notify(); } }
     /// <summary>Warnings about the scan shown on the results page only.</summary>
     public string ScanNotice { get => _scanNotice; private set { _scanNotice = value; Notify(); } }
@@ -460,6 +467,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         IsScanning = true;
         ShowDrives = false;
         Activity.BeginScan(selected.Root, fast ? "Fast NTFS MFT scan" : "Standard enumeration (2 workers)");
+        _scanningFast = fast;
+        _scanningVolume = selected;
+        ScanExplanation = ScanFeedback.MethodExplanation(selected, fast, _isElevated, _preferFastMode);
+        SetScanEstimate(null);
         try
         {
             _insightCancellation?.Cancel();
@@ -482,7 +493,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 ShowScanProgress(p);
             });
             var volume = await Task.Run(() => Describe(new DriveInfo(selected.Root)), cts.Token);
+            _scanningVolume = volume;
+            if (volume.Media == DriveMedia.Virtual)
+            {
+                var backing = await Task.Run(() => VirtualDiskBackingProbe.Probe(volume.Root), cts.Token);
+                Activity.SetScanBacking(backing);
+            }
             StartThroughput(fast);
+            ShowScanProgress(new(0, 0, 0, 0, 0, TimeSpan.Zero));
             var snapshot = await new DiskScanner().ScanAsync(volume, volume.Root, fast, progress, cts.Token);
             // Counting is over, so the speed is removed while the results are prepared.
             StopThroughput();
@@ -512,6 +530,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             // Forget the progress first, so stopping keeps the completion, cancellation or failure text.
             _scanProgress = null;
             StopThroughput();
+            _scanningVolume = null;
+            ScanExplanation = "";
+            SetScanEstimate(outcome == "Completed" ? 100 : null);
             _scanCancellation = null;
             IsScanning = false;
             Activity.EndScan(outcome, completed?.Elapsed);
@@ -537,9 +558,25 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     /// <summary>Shows the latest progress details, with the live speed next to the elapsed time once it is measured.</summary>
     private void ShowScanDetail()
     {
-        if (_scanProgress is not { } p) return;
+        if (_scanProgress is not { } p || _scanningVolume is not { } volume) return;
+        TimeSpan elapsed = _throughputClock.Elapsed > p.Elapsed ? _throughputClock.Elapsed : p.Elapsed;
+        SetScanEstimate(ScanFeedback.EstimatedPercent(volume, p, _scanningFast));
         string speed = _throughput.FoldersPerSecond is null ? "" : $"  /  {_throughput.Text}";
-        ScanDetail = $"{ByteSize.Format(p.Bytes)} found so far  /  {p.Elapsed:mm\\:ss} elapsed{speed}";
+        string estimate = _scanEstimatedPercent is { } percent ? $"  /  about {percent:0}% of used space" : "";
+        ScanDetail = $"{ByteSize.Format(p.Bytes)} found so far{estimate}  /  {elapsed:mm\\:ss} elapsed{speed}";
+        string explanation = ScanFeedback.MethodExplanation(volume, _scanningFast, _isElevated, _preferFastMode);
+        ScanExplanation = elapsed >= TimeSpan.FromSeconds(10)
+            ? $"This scan is taking longer. {explanation} "
+                + (p.Phase == "Checking Git repositories locally" ? "Checking local Git metadata now; folder counting has finished."
+                    : $"Many folders and storage response times can add work; elapsed time alone does not identify the bottleneck. {Activity.ScanLoadExplanation}")
+            : explanation;
+    }
+
+    private void SetScanEstimate(double? percent)
+    {
+        _scanEstimatedPercent = percent;
+        Notify(nameof(ScanEstimatedPercent));
+        Notify(nameof(ScanProgressIndeterminate));
     }
 
     /// <summary>Starts measuring the speed of a new scan, updated every second.</summary>
@@ -548,7 +585,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         _throughput.Reset();
         _throughputHint = fast
             ? "Speed: folder records read from the MFT per second, updated every second. Resolving folder paths afterwards shows no speed."
-            : "Speed: folders discovered per second, updated every second.";
+            : "Speed: folders discovered per second, updated every second.\n\n" + ScanFeedback.EstimateExplanation;
         Notify(nameof(ScanDetailToolTip));
         _throughputClock.Restart();
         _throughputTimer.Start();
