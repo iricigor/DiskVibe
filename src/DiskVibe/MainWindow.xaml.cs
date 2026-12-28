@@ -142,6 +142,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (!value) _insightCancellation?.Cancel();
             Notify();
             Notify(nameof(AutoSummaryDescription));
+            Notify(nameof(ExplainHint));
         }
     }
     public string AutoSummaryDescription => !AutoSummarize
@@ -152,7 +153,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             AnalysisKind.CleanupOpportunities => "After each completed scan, sends up to 100 well-known cleanup locations and Git storage reviews, with sizes, to Copilot. Profile names masked.",
             _ => "After each completed scan, sends the top 100 folder paths and sizes to Copilot. Profile names masked."
         }) + " Listed repositories include prepared Git status, metadata paths and sizes; remote URLs are not shared."
-            + " After the first answer, the other whole-scan insights are fetched in the background. \"Explain this folder\" sends the open folder when chosen. Turn this off to stop remaining requests.";
+            + " After the first answer, the other whole-scan insights are fetched in the background. \"Explain this folder\" sends the folder you choose when you ask for it. Turn this off to stop remaining requests.";
     /// <summary>Analysis types that can run on the scanned data.</summary>
     public IReadOnlyList<AnalysisType> AnalysisTypes => AnalysisType.Available;
     public string UnavailableAnalysisTypes
@@ -171,26 +172,34 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             // Types that need uncaptured scan data are never selectable.
             if (value is { IsAvailable: true } && value != _analysisType)
             {
-                _analysisType = value;
-                foreach (var name in new[] { nameof(AnalysisTypeDescription), nameof(AutoSummaryDescription), nameof(CanReview), nameof(ReviewHint), nameof(CanAskQuestion) }) Notify(name);
-                ShowSelectedInsight();
+                // The question applies to the folder selected now. Selecting another folder later does not change it.
+                if (value.NeedsFolder && ExplainableFolder is { } folder) _explainedFolder = folder;
+                SelectAnalysis(value);
             }
-            Notify();
+            else Notify();
         }
     }
     public string AnalysisTypeDescription => SelectedAnalysisType.NeedsFolder && FocusFolder is { } folder
         ? $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}\nFolder: {folder.Path}"
         : $"{SelectedAnalysisType.Examines} {SelectedAnalysisType.Limits}";
-    /// <summary>The folder "Explain this folder" examines: the one open in the space map, below the scan root.</summary>
-    internal FolderEntry? FocusFolder => _snapshot is not null && _currentFolder is { Parent: not null } folder ? folder : null;
+    /// <summary>The folder "Explain this folder" was asked about. Browsing the map or table does not change it.</summary>
+    internal FolderEntry? FocusFolder => _snapshot is not null ? _explainedFolder : null;
+    /// <summary>The selected or open folder, when it is a scanned folder below the scan root.</summary>
+    private FolderEntry? ExplainableFolder => _snapshot is not null && Selection is { IsMissing: false, Folder: { Parent: not null } folder } ? folder : null;
+    public string ExplainHint => IsAnalyzing ? "Available when Copilot finishes the current answer."
+        : SharesWithoutReview
+        ? "Ask Copilot about this folder. Auto-summary is on, so its subfolder paths and sizes are sent without a preview. Profile names are masked."
+        : "Ask Copilot about this folder. You see the exact message before anything is sent.";
     /// <summary>Automatic summaries cannot choose a folder, so "Explain this folder" falls back to the default analysis.</summary>
     private AnalysisType AutomaticAnalysisType => SelectedAnalysisType.NeedsFolder ? AnalysisType.Get(AnalysisKind.LargestFolders) : SelectedAnalysisType;
     public bool CanReview => CanAnalyze && (!SelectedAnalysisType.NeedsFolder || FocusFolder is not null);
     public string ReviewHint => HasSnapshot && SelectedAnalysisType.NeedsFolder && FocusFolder is null
-        ? "Open a folder below the scan root in the space map or folder table first."
+        ? "Select a folder in the table or open one in the map, then choose Explain this folder below the map."
         : "Preview the exact payload and adjust privacy settings before sending";
-    /// <summary>The analysis type, and folder, of the answer shown in the Copilot pane.</summary>
+    /// <summary>The question that the answer in the Copilot pane belongs to.</summary>
     public string AnalysisCaption { get => _analysisCaption; private set { _analysisCaption = value; Notify(); } }
+    /// <summary>The drive or folder that the answer in the Copilot pane is about. It changes only together with that answer.</summary>
+    public string AnswerScope { get => _answerScope; private set { _answerScope = value; Notify(); } }
     /// <summary>The user's preference. Fast scanning applies only when elevated and the drive is a whole local NTFS volume.</summary>
     public bool PreferFastMode
     {
@@ -245,7 +254,14 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public FolderRow? SelectedRow
     {
         get => _selectedRow;
-        set { if (_selectedRow == value) return; _selectedRow = value; Notify(); Notify(nameof(Selection)); }
+        set
+        {
+            if (_selectedRow == value) return;
+            _selectedRow = value;
+            Map.Highlighted = value is { IsMissing: false } ? value.Folder : null;
+            Notify();
+            Notify(nameof(Selection));
+        }
     }
     /// <summary>The folder described above the table: the selected row, or the open folder when no row is selected.</summary>
     public FolderRow? Selection => SelectedRow ?? (_currentFolder is { } folder ? new FolderRow(folder, OtherBrush) : null);
@@ -322,6 +338,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             Notice = $"The monitoring startup preference could not be read: {ex.Message}. Monitoring is off.";
         }
         Map.FolderClicked += Navigate;
+        SummaryView.FindFolder = path => _snapshot is { } scan ? FolderLookup.Find(scan.Root, _children, path) : null;
+        SummaryView.ShowInMapRequested += ShowInMap;
         if (refreshDrives) Loaded += async (_, _) => await RefreshDrivesAsync();
         Closing += (_, _) =>
         {
@@ -340,7 +358,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Notify(nameof(CanCancelAnalysis));
         foreach (var name in new[] { nameof(IsScanning), nameof(IsAnalyzing), nameof(CanChooseDrive), nameof(CanScan), nameof(CanAnalyze), nameof(HasSnapshot), nameof(CanGoUp), nameof(CurrentPath), nameof(MapHint), nameof(CanUseFastMode), nameof(CanChooseFastMode), nameof(FastMode), nameof(PreferFastMode), nameof(FastModeReadiness),
             nameof(CanLeaveResults), nameof(CanViewResults), nameof(ResultsTitle), nameof(ScanHint), nameof(ResultsVolume), nameof(VolumeSummary), nameof(HasSkippedAreas), nameof(Selection), nameof(ShowFollowUps),
-            nameof(CanReview), nameof(ReviewHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
+            nameof(CanReview), nameof(ReviewHint), nameof(ExplainHint), nameof(AnalysisTypeDescription), nameof(CanAskQuestion) }) Notify(name);
         NotifyComparisonState();
     }
 
@@ -766,9 +784,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     internal void Navigate(FolderEntry folder)
     {
-        bool changedFolder = _currentFolder != folder;
         _currentFolder = folder;
-        if (changedFolder && SelectedAnalysisType.NeedsFolder) ShowSelectedInsight();
         _search = "";
         Notify(nameof(Search));
         RefreshRows();
@@ -777,11 +793,30 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         var tiles = children.Take(119).Select((child, i) => new MapTile(child.Name, child.RecursiveBytes, ColorFor(i), child)
             { Children = NestedTiles(child, i) }).ToList();
         if (children.Length > 119)
-            tiles.Add(new("Other folders (see table)", children.Skip(119).Sum(c => c.RecursiveBytes), OtherBrush, null));
+            tiles.Add(new("Other folders (see table)", children.Skip(119).Sum(c => c.RecursiveBytes), OtherBrush, null) { Grouped = children[119..] });
         if (folder.DirectBytes > 0)
             tiles.Add(new("Files in this folder", folder.DirectBytes, FilesBrush, null));
         Map.SetTiles(tiles);
         NotifyState();
+    }
+
+    /// <summary>Opens the folder that holds this one and selects it, so it stands out in the map and the table. The answer and its conversation stay as they are.</summary>
+    internal void ShowInMap(FolderEntry folder)
+    {
+        if (folder.Parent is not { } parent || !_children.ContainsKey(parent)) return;
+        Navigate(parent);
+        if (Rows.FirstOrDefault(r => r.Folder == folder) is not { } row) return;
+        SelectedRow = row;
+        FolderGrid.UpdateLayout();
+        FolderGrid.ScrollIntoView(row);
+        // The table creates rows only as they scroll into view, and the focus needs the row to exist.
+        FolderGrid.UpdateLayout();
+        var column = FolderGrid.Columns[0];
+        FolderGrid.CurrentCell = new(row, column);
+        // Continue in the table, where the arrow keys, Enter and Backspace work on the folder.
+        if (column.GetCellContent(row)?.Parent is System.Windows.Controls.DataGridCell cell) cell.Focus();
+        else FolderGrid.Focus();
+        Map.BringIntoView();
     }
 
     /// <summary>The second map level: a folder's largest subfolders plus its direct files, partitioning its recursive bytes.</summary>
@@ -891,13 +926,31 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         if (!CanReview || _snapshot is not { } snapshot) return;
         var type = SelectedAnalysisType;
         var dialog = new ConsentWindow(snapshot, type.Kind, type.NeedsFolder ? FocusFolder : null) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved) return;
-        if (!CanAnalyze || !ReferenceEquals(_snapshot, snapshot))
-        {
-            if (!IsAnalyzing) AnalysisStatus = "The scan changed while the preview was open. Nothing was sent; review again.";
-            return;
-        }
+        if (dialog.ShowDialog() != true || dialog.ApprovedPayload is not { } approved || !ReviewIsCurrent(snapshot)) return;
         await RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved));
+    }
+
+    /// <summary>False, with a message, when the scan changed while its message was being reviewed.</summary>
+    private bool ReviewIsCurrent(ScanSnapshot snapshot)
+    {
+        if (CanAnalyze && ReferenceEquals(_snapshot, snapshot)) return true;
+        if (!IsAnalyzing) AnalysisStatus = "The scan changed while the preview was open. Nothing was sent; review again.";
+        return false;
+    }
+
+    private async void ExplainFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanAnalyze || _snapshot is not { } snapshot || ExplainableFolder is not { } folder || ShowFolderAnswer(folder)) return;
+        var dialog = new ConsentWindow(snapshot, AnalysisKind.SelectedFolder, folder) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.ApprovedPayload is { } approved) await ExplainFolderAsync(snapshot, folder, approved);
+    }
+
+    /// <summary>Sends an approved message about a folder. Until then the current answer and its conversation stay as they are.</summary>
+    internal Task ExplainFolderAsync(ScanSnapshot snapshot, FolderEntry folder, AnalysisPayload approved)
+    {
+        if (!ReviewIsCurrent(snapshot)) return Task.CompletedTask;
+        SelectFolderQuestion(folder);
+        return RunAnalysisAsync(_ => Task.FromResult<AnalysisPayload?>(approved));
     }
 
     private async void ExplainChanges_Click(object sender, RoutedEventArgs e)
@@ -1025,7 +1078,10 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             {
                 AnalysisText = prefix;
                 if (question is null || conversationPayload is null)
-                    AnalysisCaption = comparison is null ? approved.RestoreProfiles(approved.Title) : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                {
+                    AnalysisCaption = comparison is null ? approved.Type?.Name ?? "" : $"What changed since {comparison.Baseline.CapturedAt.LocalDateTime:g}";
+                    AnswerScope = ScopeOf(approved);
+                }
                 AnalysisStatus = question is not null ? "Asking Copilot..."
                     : comparison is null ? approved.Activity
                     : $"Explaining {approved.FolderCount} folder changes with Copilot...";
@@ -1121,7 +1177,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void AnalysisTypes_Click(object sender, RoutedEventArgs e) => ShowInfo("What each analysis does",
         "Pick a question to see its own answer and follow-up questions. With Auto-summary on, the first answer is followed by background requests for the other whole-scan questions. Completed answers are kept for this scan and shown only when selected. " +
-        "\"Explain this folder\" runs when you open a folder below the scan root and select it. With Auto-summary off, use Review & summarize to preview and send a missing answer.\n\n" +
+        "\"Explain this folder\" runs only when you choose it for a folder you selected or opened. The line above each answer names the drive or folder it is about; browsing the map or table does not change it. With Auto-summary off, use Review & summarize to preview and send a missing answer.\n\n" +
         string.Join("\n\n", AnalysisType.Available.Select(t => $"{t.Name}\n{t.Examines} {t.Limits}")) +
         "\n\nNot available, because they need data the scanner does not capture:\n" +
         string.Join("\n", AnalysisType.Unavailable.Select(t => $"•  {t.Name}: needs {t.MissingData}")) +
@@ -1130,7 +1186,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
     private void Privacy_Click(object sender, RoutedEventArgs e) => ShowInfo("Privacy & accounting",
         "Scanning is read-only and local. Standard mode reads filesystem metadata. Fast MFT reads raw NTFS metadata records; these can contain small resident-file bytes, which are never interpreted, retained in results, or sent to AI. It never opens user files or performs cleanup.\n\n" +
-        "When Auto-summary is on, completing a scan sends the selected analysis first, then obtains the other whole-scan insights in the background. Selecting \"Explain this folder\" also sends the folder open below the scan root. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
+        "When Auto-summary is on, completing a scan sends the selected analysis first, then obtains the other whole-scan insights in the background. Choosing \"Explain this folder\" also sends the folder you selected or opened. Browsing, selecting folders and \"Show in map\" never send anything. Each request contains up to 100 folders with sizes and file counts, plus drive metadata and accounting notes. Listed Git repositories include locally prepared remote status, metadata paths and measured Git sizes; remote names, URLs and Git errors are never sent. Profile names in \\Users\\ paths are masked; other names are not anonymized. The drive root itself is not listed. Turning automatic sharing off stops remaining requests.\n\n" +
         "Git candidates are found from .git files and directories during scanning, then checked with up to eight local Git processes. No remote is contacted. Git is optional: failed checks show git · unchecked. Git storage is measured only when its metadata directory is in this scan; worktrees may share it. Remote configuration is not proof of backup and does not make .git safe to delete.\n\n" +
         "Turn automatic summaries off before scanning to keep the scan local. Review & summarize always opens an exact-message preview and requires confirmation. A follow-up question resends the same folder summary the conversation already shared, together with the question and the earlier answer. No shell, file, MCP, skill, or extension tools are exposed. Every permission request is rejected. AI text is untrusted advice, not an action.\n\n" +
         "Total sizes include everything scanned inside a folder. Direct sizes count only the files directly inside it. The map uses non-overlapping immediate children plus direct files. Never add nested total sizes.\n\n" +
