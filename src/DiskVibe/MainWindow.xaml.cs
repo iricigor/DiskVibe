@@ -414,6 +414,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Map.FolderClicked += Navigate;
         SummaryView.FindFolder = path => _snapshot is { } scan ? FolderLookup.Find(scan.Root, _children, path) : null;
         SummaryView.ShowInMapRequested += ShowInMap;
+        SummaryView.OpenFolderRequested += folder => OpenFolder(folder.Path);
         _driveSpaceTimer.Tick += async (_, _) => await RefreshDriveSpaceAsync();
         Loaded += async (_, _) =>
         {
@@ -1076,12 +1077,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void OpenInExplorer_Click(object sender, RoutedEventArgs e)
     {
         if (Selection is not { IsMissing: false } row) return;
-        if (!Directory.Exists(row.Path))
+        OpenFolder(row.Path);
+    }
+
+    private void OpenFolder(string path)
+    {
+        if (!Directory.Exists(path))
         {
-            Notice = $"The folder is no longer available or cannot be accessed: {row.Path}";
+            Notice = $"The folder is no longer available or cannot be accessed: {path}";
             return;
         }
-        try { _openFolder(row.Path); }
+        try { _openFolder(path); }
         catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             Notice = $"The folder could not be opened: {ex.Message}";
