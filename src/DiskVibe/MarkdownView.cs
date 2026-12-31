@@ -11,6 +11,7 @@ using DiskVibe.Core;
 using MdTable = Markdig.Extensions.Tables.Table;
 using MdTableRow = Markdig.Extensions.Tables.TableRow;
 using WpfBlock = System.Windows.Documents.Block;
+using WpfInline = System.Windows.Documents.Inline;
 
 namespace DiskVibe;
 
@@ -23,18 +24,27 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
     internal Func<string, FolderEntry?>? FindFolder { get; set; }
 
     internal event Action<FolderEntry>? ShowInMapRequested;
+    internal event Action<FolderEntry>? OpenFolderRequested;
 
     /// <summary>Adds "Show in map" to scanned folders, once per list item or paragraph even when the text repeats the path.</summary>
-    private sealed class FolderLinks(Func<string, FolderEntry?> find, Action<FolderEntry> show)
+    private sealed class FolderLinks(Func<string, FolderEntry?> find, Action<FolderEntry> show, Action<FolderEntry> open)
     {
         private readonly HashSet<FolderEntry> _linked = [];
-        private readonly List<(Run Path, FolderEntry Folder)> _pending = [];
+        private readonly List<(WpfInline Path, FolderEntry Folder)> _pending = [];
 
         public void StartItem() => _linked.Clear();
 
-        public void Add(Run path)
+        public WpfInline Path(Run path)
         {
-            if (find(path.Text) is { } folder && _linked.Add(folder)) _pending.Add((path, folder));
+            if (find(path.Text) is not { } folder) return path;
+            var link = new Hyperlink(path)
+            {
+                ToolTip = $"Open {folder.Path} in the default folder app"
+            };
+            AutomationProperties.SetName(link, $"Open {folder.Path} in the default folder app");
+            link.Click += (_, _) => open(folder);
+            if (_linked.Add(folder)) _pending.Add((link, folder));
+            return link;
         }
 
         /// <summary>One folder is linked after the whole line, so its size stays next to its path. Several are linked where they are named.</summary>
@@ -89,7 +99,8 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
         double previousOffset = scroll?.VerticalOffset ?? 0;
         bool following = previousOffset > 0 && scroll is not null && scroll.ScrollableHeight - previousOffset < 16;
         long revision = ++_revision;
-        Document = CreateDocument(markdown, FindFolder is { } find ? new(find, folder => ShowInMapRequested?.Invoke(folder)) : null);
+        Document = CreateDocument(markdown, FindFolder is { } find
+            ? new(find, folder => ShowInMapRequested?.Invoke(folder), folder => OpenFolderRequested?.Invoke(folder)) : null);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
             if (revision != _revision) return;
@@ -215,8 +226,7 @@ public sealed class MarkdownView : FlowDocumentScrollViewer
                 case CodeInline code:
                     var codeRun = new Run(code.Content) { FontFamily = new FontFamily("Consolas"), FontSize = 12 };
                     codeRun.SetResourceReference(TextElement.ForegroundProperty, "CodeTextBrush");
-                    target.Add(codeRun);
-                    links?.Add(codeRun);
+                    target.Add(links?.Path(codeRun) ?? codeRun);
                     break;
                 case EmphasisInline emphasis:
                     var span = new Span();

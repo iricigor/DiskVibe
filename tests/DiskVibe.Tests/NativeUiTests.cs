@@ -723,6 +723,33 @@ public sealed class NativeUiTests
             Assert.Contains("no longer available", main.Notice);
             Assert.Equal(2, opened.Count);
             actions.ContextMenu.IsOpen = false;
+
+            var view = (MarkdownView)main.FindName("SummaryView");
+            var unavailable = snapshot.Folders.First(folder => folder.Parent is not null && folder.FileCount == 0 &&
+                !snapshot.Folders.Any(child => child.Parent == folder));
+            view.Markdown = $"Open `{selected.Path}` or `{unavailable.Path}`; not `https://example.com` or `{missing.Path}`.";
+            var pathLinks = Descendants(view.Document).OfType<Hyperlink>()
+                .Where(link => System.Windows.Automation.AutomationProperties.GetName(link).StartsWith("Open ", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(2, pathLinks.Length);
+            Assert.All(pathLinks, link => Assert.Null(link.NavigateUri));
+            var document = view.Document;
+            var state = (main.CurrentPath, main.Selection, main.AnalysisText, main.AnswerScope, main.FocusFolder);
+            fail = false;
+            pathLinks[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            Assert.Equal(selected.Path, opened[2]);
+            fail = true;
+            pathLinks[0].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+            Assert.Contains("Test viewer failure", main.Notice);
+            Directory.Delete(unavailable.Path);
+            try
+            {
+                pathLinks[1].RaiseEvent(new RoutedEventArgs(Hyperlink.ClickEvent));
+                Assert.Contains("no longer available", main.Notice);
+                Assert.Equal(3, opened.Count);
+            }
+            finally { Directory.CreateDirectory(unavailable.Path); }
+            Assert.Same(document, view.Document);
+            Assert.Equal(state, (main.CurrentPath, main.Selection, main.AnalysisText, main.AnswerScope, main.FocusFolder));
         }
         finally { main.Close(); }
     }
@@ -1509,7 +1536,17 @@ public sealed class NativeUiTests
             Layout();
 
             // Once in the opening paragraph and once per step; no link for repeated, incomplete, root or invented paths.
-            var links = Descendants(view.Document).OfType<Hyperlink>().ToArray();
+            var allLinks = Descendants(view.Document).OfType<Hyperlink>().ToArray();
+            var links = allLinks.Where(link => new TextRange(link.ContentStart, link.ContentEnd).Text == "Show in map").ToArray();
+            var pathLinks = allLinks.Except(links).ToArray();
+            Assert.Equal([cache, cache, cache, folders.Single(f => f.Name == "package-125"), tiny],
+                pathLinks.Select(link => folders.Single(f => System.Windows.Automation.AutomationProperties.GetName(link) ==
+                    $"Open {f.Path} in the default folder app")));
+            Assert.All(pathLinks, link =>
+            {
+                Assert.Null(link.NavigateUri);
+                Assert.Contains("default folder app", (string)link.ToolTip);
+            });
             Assert.Equal([cache, cache, folders.Single(f => f.Name == "package-125"), tiny],
                 links.Select(link => folders.Single(f => System.Windows.Automation.AutomationProperties.GetName(link) == $"Show {f.Path} in map")));
             Assert.All(links, link =>
@@ -1523,6 +1560,8 @@ public sealed class NativeUiTests
             // Tab continues from the answer into its links, without the mouse.
             view.Focus();
             view.MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next));
+            Assert.Same(pathLinks[0], System.Windows.Input.FocusManager.GetFocusedElement(main));
+            pathLinks[0].MoveFocus(new(System.Windows.Input.FocusNavigationDirection.Next));
             Assert.Same(links[0], System.Windows.Input.FocusManager.GetFocusedElement(main));
 
             var document = view.Document;

@@ -155,6 +155,9 @@ warning. Installation does not install or sign in to Copilot, and uninstalling d
    or three next steps in priority order, each with **Why it matters**, **Do** (one manual action) and **Check
    first**. Doubts, such as an incomplete folder or contents guessed from a name, are stated in the step they
    affect. Every answer ends with three suggested follow-up questions shown as buttons.
+   Click a highlighted folder path to open it in your default folder app. Only paths verified against the current
+   scan are clickable; unavailable folders or failures to open them show a notice. Opening a folder sends nothing
+   to Copilot and leaves the map, answer and conversation unchanged.
    **Show in map**, next to a folder that the answer names, opens the folder that contains it, outlines it on the map
    and selects it in the table. It appears only when that exact path is a folder in the current scan, so a path that
    Copilot got wrong has no link. It only navigates: nothing is sent, opened in Windows or changed.
